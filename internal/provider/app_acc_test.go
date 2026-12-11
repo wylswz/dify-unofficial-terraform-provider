@@ -443,7 +443,7 @@ func TestAccAppCreatePartialFailure(t *testing.T) {
 		w.Header().Set("X-Dify-Catalog", "fp-1")
 		switch {
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/apps/imports"):
-			_ = json.NewEncoder(w).Encode(ImportResult{Status: "completed", AppID: "app-42", AppMode: "workflow"})
+			_, _ = w.Write([]byte(`{"id":"imp-1","status":"completed","app_id":"app-42","app_mode":"workflow"}`))
 		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/apps/app-42/dsl"):
 			exportHits++
 			w.WriteHeader(http.StatusInternalServerError)

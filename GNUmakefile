@@ -30,7 +30,15 @@ fmt:
 	gofmt -s -w -e .
 	terraform fmt -recursive ./examples/
 
-generate:
+generate-client:
+	mkdir -p internal/difyapi
+	tmp_spec="$$(mktemp -t dify-openapi-3.0.XXXXXX.json)"; \
+		trap 'rm -f "$$tmp_spec"' EXIT; \
+		python3 scripts/prepare-oapi-spec.py api/openapi.json "$$tmp_spec" && \
+		go run github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen -config api/oapi-codegen.yaml "$$tmp_spec" && \
+		gofmt -s -w internal/difyapi/client.gen.go
+
+generate: generate-client
 	terraform fmt -recursive ./examples/
 	terraform fmt -check -recursive ./internal/provider/testdata/acceptance
 	go run github.com/hashicorp/terraform-plugin-docs/cmd/tfplugindocs generate -provider-name dify
@@ -56,4 +64,4 @@ clean:
 dev:
 	go run main.go -debug
 
-.PHONY: build install install-local lint fmt generate test testacc testacc-complete clean dev
+.PHONY: build install install-local lint fmt generate generate-client test testacc testacc-complete clean dev

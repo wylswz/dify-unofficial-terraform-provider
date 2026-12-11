@@ -11,15 +11,20 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
+	openapi_types "github.com/oapi-codegen/runtime/types"
+
+	"github.com/wylswz/dify-unofficial-terraform-provider/internal/difyapi"
 )
 
 // DifyClient is a thin HTTP client for the Dify user-scoped OpenAPI
-// (`/openapi/v1`), authenticated with a Personal Access Token.
+// (`/openapi/v1`), authenticated with a Personal Access Token and backed by
+// the generated internal/difyapi client.
 type DifyClient struct {
 	BaseURL     string
 	Token       string
@@ -36,6 +41,7 @@ type DifyClient struct {
 	// It is refreshed from response headers and from GET /_version.
 	mu      sync.Mutex
 	catalog string
+	api     *difyapi.ClientWithResponses
 
 	// sleep waits between rate-limit retries; a field so tests can stub it.
 	sleep func(ctx context.Context, d time.Duration) error
@@ -44,7 +50,7 @@ type DifyClient struct {
 // NewDifyClient creates a new DifyClient from provider configuration.
 func NewDifyClient(host, token, workspaceID string) *DifyClient {
 	baseURL := strings.TrimRight(host, "/") + "/openapi/v1"
-	return &DifyClient{
+	c := &DifyClient{
 		BaseURL:            baseURL,
 		Token:              token,
 		WorkspaceID:        workspaceID,
@@ -53,30 +59,53 @@ func NewDifyClient(host, token, workspaceID string) *DifyClient {
 		pluginPollTimeout:  10 * time.Minute,
 		sleep:              sleepCtx,
 	}
+	return c
 }
 
-// workspaceURL builds the full URL for a workspace-scoped endpoint.
-func (c *DifyClient) workspaceURL(path string) string {
-	return fmt.Sprintf("%s/workspaces/%s%s", c.BaseURL, url.PathEscape(c.WorkspaceID), path)
+// apiClient returns the generated OpenAPI client bound to this DifyClient as
+// its HttpRequestDoer so every generated call inherits bearer auth, catalog
+// fingerprint management, and 412/429 retries.
+func (c *DifyClient) apiClient() (*difyapi.ClientWithResponses, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.api != nil {
+		return c.api, nil
+	}
+	client, err := difyapi.NewClientWithResponses(c.BaseURL, difyapi.WithHTTPClient(c))
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize generated OpenAPI client: %w", err)
+	}
+	c.api = client
+	return c.api, nil
 }
 
-// doRequest performs an HTTP request with the bearer token and catalog
-// fingerprint headers. Guarded endpoints reject stale fingerprints with
-// 412 {"code":"catalog_stale"} (retried once) and rate-limit with
-// 429 {"code":"too_many_requests"} plus a Retry-After header (retried up to
-// maxRateLimitRetries times, honouring ctx cancellation while waiting).
-func (c *DifyClient) doRequest(ctx context.Context, method, url string, body any) (*http.Response, error) {
+// Do implements difyapi.HttpRequestDoer. Every request sent through the
+// generated OpenAPI client flows through here to receive the bearer token,
+// X-Dify-Catalog fingerprint, 412 catalog_stale retry, and 429 Retry-After backoff.
+func (c *DifyClient) Do(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+
 	var bodyBytes []byte
-	if body != nil {
-		data, err := json.Marshal(body)
+	if req.Body != nil {
+		data, err := io.ReadAll(req.Body)
+		_ = req.Body.Close()
 		if err != nil {
-			return nil, fmt.Errorf("failed to marshal request body: %w", err)
+			return nil, fmt.Errorf("failed to read request body: %w", err)
 		}
 		bodyBytes = data
 	}
 
 	if err := c.ensureCatalog(ctx); err != nil {
 		return nil, err
+	}
+
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	sleepFn := c.sleep
+	if sleepFn == nil {
+		sleepFn = sleepCtx
 	}
 
 	const maxRateLimitRetries = 5
@@ -86,24 +115,22 @@ func (c *DifyClient) doRequest(ctx context.Context, method, url string, body any
 	backoff := time.Second
 
 	for {
-		var reqBody io.Reader
+		attempt := req.Clone(ctx)
 		if len(bodyBytes) > 0 {
-			reqBody = bytes.NewReader(bodyBytes)
+			attempt.Body = io.NopCloser(bytes.NewReader(bodyBytes))
+			attempt.ContentLength = int64(len(bodyBytes))
+		} else {
+			attempt.Body = nil
+			attempt.ContentLength = 0
 		}
 
-		req, err := http.NewRequestWithContext(ctx, method, url, reqBody)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create request: %w", err)
+		attempt.Header.Set("Authorization", "Bearer "+c.Token)
+		if attempt.Header.Get("Accept") == "" {
+			attempt.Header.Set("Accept", "application/json")
 		}
+		attempt.Header.Set("X-Dify-Catalog", c.getCatalog())
 
-		if len(bodyBytes) > 0 {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		req.Header.Set("Authorization", "Bearer "+c.Token)
-		req.Header.Set("Accept", "application/json")
-		req.Header.Set("X-Dify-Catalog", c.getCatalog())
-
-		resp, err := c.HTTPClient.Do(req)
+		resp, err := httpClient.Do(attempt)
 		if err != nil {
 			return nil, err
 		}
@@ -135,7 +162,7 @@ func (c *DifyClient) doRequest(ctx context.Context, method, url string, body any
 			wait := rateLimitWait(resp, &backoff)
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
-			if err := c.sleep(ctx, wait); err != nil {
+			if err := sleepFn(ctx, wait); err != nil {
 				return nil, err
 			}
 			continue
@@ -143,6 +170,17 @@ func (c *DifyClient) doRequest(ctx context.Context, method, url string, body any
 
 		return resp, nil
 	}
+}
+
+// preservePathSlashes keeps `/` unescaped in Flask `<path:...>` parameters
+// (such as `langgenius/openai/openai` for model/tool providers and plugin IDs)
+// where oapi-codegen percent-encodes `/` as `%2F`.
+func preservePathSlashes(_ context.Context, req *http.Request) error {
+	if req.URL.RawPath != "" {
+		req.URL.RawPath = strings.ReplaceAll(req.URL.RawPath, "%2F", "/")
+		req.URL.RawPath = strings.ReplaceAll(req.URL.RawPath, "%2f", "/")
+	}
+	return nil
 }
 
 // rateLimitWait returns how long to wait before retrying a 429 response: the
@@ -217,7 +255,11 @@ func (c *DifyClient) fetchCatalog(ctx context.Context) (string, error) {
 	}
 	req.Header.Set("Accept", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	httpClient := c.HTTPClient
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch catalog fingerprint: %w", err)
 	}
@@ -250,185 +292,215 @@ type APIError struct {
 	StatusCode int
 	Code       string
 	Message    string
+	Hint       string
 	Body       string
 }
 
 func (e *APIError) Error() string {
-	msg := e.Message
-	if msg == "" {
-		msg = e.Body
+	var b strings.Builder
+	switch {
+	case e.Code != "" && e.Message != "":
+		fmt.Fprintf(&b, "API error (status %d, %s): %s", e.StatusCode, e.Code, e.Message)
+	case e.Message != "":
+		fmt.Fprintf(&b, "API error (status %d): %s", e.StatusCode, e.Message)
+	default:
+		fmt.Fprintf(&b, "API error (status %d): %s", e.StatusCode, e.Body)
 	}
-	if e.Code != "" {
-		return fmt.Sprintf("Dify API error (HTTP %d, code %s): %s", e.StatusCode, e.Code, msg)
+	if e.Hint != "" {
+		fmt.Fprintf(&b, " (hint: %s)", e.Hint)
 	}
-	return fmt.Sprintf("Dify API error (HTTP %d): %s", e.StatusCode, msg)
+	return b.String()
 }
 
-// isNotFound reports whether err is an APIError with HTTP 404.
+// apiErrorFromBody builds an APIError from a non-2xx response body.
+func apiErrorFromBody(status int, body []byte) *APIError {
+	apiErr := &APIError{StatusCode: status, Body: string(body)}
+	var parsed difyapi.ErrorBody
+	if err := json.Unmarshal(body, &parsed); err == nil && (parsed.Code != "" || parsed.Message != "") {
+		apiErr.Code = parsed.Code
+		apiErr.Message = parsed.Message
+		if parsed.Hint != nil {
+			apiErr.Hint = *parsed.Hint
+		}
+	}
+	return apiErr
+}
+
+// checkStatus returns an *APIError when statusCode is outside 2xx.
+func checkStatus(statusCode int, body []byte) error {
+	if statusCode < 200 || statusCode >= 300 {
+		return apiErrorFromBody(statusCode, body)
+	}
+	return nil
+}
+
+// isNotFound reports whether err is a 404 APIError.
 func isNotFound(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound
 }
 
-// isServiceAPIDisabled reports whether err is the server's 403
-// `service_api_disabled` error — the app's Service API is off, which gates
-// app management calls (DSL export, publish, versions).
+// isServiceAPIDisabled reports whether err is a 403 service_api_disabled APIError.
 func isServiceAPIDisabled(err error) bool {
 	var apiErr *APIError
 	return errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusForbidden &&
 		apiErr.Code == "service_api_disabled"
 }
 
-// apiErrorFromBody builds an APIError from a non-2xx response body,
-// decoding the ErrorBody shape when present.
-func apiErrorFromBody(statusCode int, data []byte) *APIError {
-	apiErr := &APIError{StatusCode: statusCode, Body: string(data)}
-	var body struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
-		Status  int    `json:"status"`
+func derefStr(s *string) string {
+	if s == nil {
+		return ""
 	}
-	if err := json.Unmarshal(data, &body); err == nil {
-		apiErr.Code = body.Code
-		apiErr.Message = body.Message
-	}
-	return apiErr
+	return *s
 }
 
-// readResponse reads the whole body and, for non-2xx statuses, returns an APIError.
-func readResponse(resp *http.Response) ([]byte, error) {
-	defer func() { _ = resp.Body.Close() }()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+func optStrPtr(s string) *string {
+	if s == "" {
+		return nil
 	}
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, apiErrorFromBody(resp.StatusCode, data)
-	}
-
-	return data, nil
+	return &s
 }
 
-// doJSON performs a request and unmarshals a 2xx JSON response into out.
-func (c *DifyClient) doJSON(ctx context.Context, method, url string, reqBody, out any) error {
-	resp, err := c.doRequest(ctx, method, url, reqBody)
-	if err != nil {
-		return err
+func intPtrToInt64Ptr(p *int) *int64 {
+	if p == nil {
+		return nil
 	}
-
-	data, err := readResponse(resp)
-	if err != nil {
-		return err
-	}
-
-	if out != nil && len(data) > 0 {
-		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("failed to unmarshal response: %w (body: %s)", err, string(data))
-		}
-	}
-
-	return nil
+	v := int64(*p)
+	return &v
 }
 
 // ---------------------------------------------------------------------------
-// App API
+// App DSL API
 // ---------------------------------------------------------------------------
 
 // AppImportRequest is the payload for POST /workspaces/{ws}/apps/imports.
 type AppImportRequest struct {
-	YAMLContent string `json:"yaml_content"`
-	Name        string `json:"name,omitempty"`
-	Description string `json:"description,omitempty"`
-	AppID       string `json:"app_id,omitempty"`
-	DraftHash   string `json:"draft_hash,omitempty"`
+	YAMLContent string
+	Name        string
+	Description string
+	AppID       string
+	DraftHash   string
 }
 
 // ImportWarning is one portable DSL reference that could not be restored.
 type ImportWarning struct {
-	Code    string         `json:"code"`
-	Path    string         `json:"path"`
-	Message string         `json:"message"`
-	Details map[string]any `json:"details"`
+	Code    string
+	Path    string
+	Message string
+	Details map[string]any
 }
 
 // ImportResult mirrors the Import shape returned by the DSL import endpoints.
-// A failed import is answered with HTTP 400 carrying this same shape, not ErrorBody.
 type ImportResult struct {
-	ID       string          `json:"id"`
-	Status   string          `json:"status"`
-	AppID    string          `json:"app_id"`
-	AppMode  string          `json:"app_mode"`
-	Error    string          `json:"error"`
-	Warnings []ImportWarning `json:"warnings"`
+	ID       string
+	Status   string
+	AppID    string
+	AppMode  string
+	Error    string
+	Warnings []ImportWarning
 }
 
 const (
-	importStatusPending = "pending"
-	importStatusFailed  = "failed"
+	importStatusPending = string(difyapi.ImportStatusPending)
+	importStatusFailed  = string(difyapi.ImportStatusFailed)
 )
 
-// readImportResult decodes an import/confirm response. On HTTP 400 the body is
-// the Import shape when the import itself failed, and ErrorBody otherwise.
-func readImportResult(resp *http.Response) (*ImportResult, error) {
-	defer func() { _ = resp.Body.Close() }()
-
-	data, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response body: %w", err)
+func convertImportWarnings(ws *[]difyapi.DslImportWarning) []ImportWarning {
+	if ws == nil {
+		return nil
 	}
-
-	if resp.StatusCode == http.StatusBadRequest {
-		var result ImportResult
-		if err := json.Unmarshal(data, &result); err == nil && result.Status == importStatusFailed {
-			return nil, fmt.Errorf("DSL import failed: %s", result.Error)
+	out := make([]ImportWarning, 0, len(*ws))
+	for _, w := range *ws {
+		var details map[string]any
+		if w.Details != nil {
+			details = *w.Details
 		}
+		out = append(out, ImportWarning{
+			Code:    w.Code,
+			Path:    w.Path,
+			Message: w.Message,
+			Details: details,
+		})
 	}
+	return out
+}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, apiErrorFromBody(resp.StatusCode, data)
+func importResultFromAppDslImportResponse(r *difyapi.AppDslImportResponse) *ImportResult {
+	var mode string
+	if r.AppMode != nil {
+		mode = string(*r.AppMode)
 	}
-
-	var result ImportResult
-	if len(data) > 0 {
-		if err := json.Unmarshal(data, &result); err != nil {
-			return nil, fmt.Errorf("failed to unmarshal response: %w (body: %s)", err, string(data))
-		}
+	return &ImportResult{
+		ID:       r.Id,
+		Status:   string(r.Status),
+		AppID:    derefStr(r.AppId),
+		AppMode:  mode,
+		Error:    derefStr(r.Error),
+		Warnings: convertImportWarnings(r.Warnings),
 	}
+}
 
-	return &result, nil
+func importResultFromImport(r *difyapi.Import) *ImportResult {
+	var mode string
+	if r.AppMode != nil {
+		mode = string(*r.AppMode)
+	}
+	return &ImportResult{
+		ID:       r.Id,
+		Status:   string(r.Status),
+		AppID:    derefStr(r.AppId),
+		AppMode:  mode,
+		Error:    derefStr(r.Error),
+		Warnings: convertImportWarnings(r.Warnings),
+	}
 }
 
 // ImportApp creates (AppID empty) or overwrites (AppID set) an app from DSL
 // YAML, confirming the import when the server answers pending. Both completed
 // and completed-with-warnings are success; failed is an error.
 func (c *DifyClient) ImportApp(ctx context.Context, req AppImportRequest) (*ImportResult, error) {
-	payload := map[string]any{
-		"mode":         "yaml-content",
-		"yaml_content": req.YAMLContent,
-	}
-	if req.Name != "" {
-		payload["name"] = req.Name
-	}
-	if req.Description != "" {
-		payload["description"] = req.Description
-	}
-	if req.AppID != "" {
-		payload["app_id"] = req.AppID
-	}
-	if req.DraftHash != "" {
-		payload["draft_hash"] = req.DraftHash
-	}
-
-	resp, err := c.doRequest(ctx, http.MethodPost, c.workspaceURL("/apps/imports"), payload)
+	api, err := c.apiClient()
 	if err != nil {
 		return nil, err
 	}
 
-	result, err := readImportResult(resp)
+	payload := difyapi.PostAppDslImportApiJSONRequestBody{
+		Mode:        difyapi.YamlContent,
+		YamlContent: optStrPtr(req.YAMLContent),
+		Name:        optStrPtr(req.Name),
+		Description: optStrPtr(req.Description),
+		AppId:       optStrPtr(req.AppID),
+		DraftHash:   optStrPtr(req.DraftHash),
+	}
+
+	resp, err := api.PostAppDslImportApiWithResponse(ctx, c.WorkspaceID, payload)
 	if err != nil {
 		return nil, err
+	}
+
+	// HTTP 400 carries the Import shape when the import itself failed, and ErrorBody otherwise.
+	if resp.StatusCode() == http.StatusBadRequest {
+		var failed difyapi.Import
+		if json.Unmarshal(resp.Body, &failed) == nil && string(failed.Status) == importStatusFailed {
+			return nil, fmt.Errorf("DSL import failed: %s", derefStr(failed.Error))
+		}
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+
+	var result *ImportResult
+	switch {
+	case resp.JSON200 != nil:
+		result = importResultFromAppDslImportResponse(resp.JSON200)
+	case resp.JSON202 != nil:
+		result = importResultFromAppDslImportResponse(resp.JSON202)
+	default:
+		var parsed difyapi.AppDslImportResponse
+		if err := json.Unmarshal(resp.Body, &parsed); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal import response: %w (body: %s)", err, string(resp.Body))
+		}
+		result = importResultFromAppDslImportResponse(&parsed)
 	}
 
 	if result.Status == importStatusPending {
@@ -447,19 +519,39 @@ func (c *DifyClient) ImportApp(ctx context.Context, req AppImportRequest) (*Impo
 
 // confirmImport confirms a pending DSL import.
 func (c *DifyClient) confirmImport(ctx context.Context, importID string) (*ImportResult, error) {
-	url := c.workspaceURL("/apps/imports/" + url.PathEscape(importID) + ":confirm")
-	resp, err := c.doRequest(ctx, http.MethodPost, url, nil)
+	api, err := c.apiClient()
 	if err != nil {
 		return nil, err
 	}
 
-	result, err := readImportResult(resp)
+	resp, err := api.PostAppDslImportConfirmApiWithResponse(ctx, c.WorkspaceID, importID)
 	if err != nil {
 		return nil, err
+	}
+
+	if resp.StatusCode() == http.StatusBadRequest {
+		var failed difyapi.Import
+		if json.Unmarshal(resp.Body, &failed) == nil && string(failed.Status) == importStatusFailed {
+			return nil, fmt.Errorf("DSL import failed: %s", derefStr(failed.Error))
+		}
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+
+	var result *ImportResult
+	if resp.JSON200 != nil {
+		result = importResultFromImport(resp.JSON200)
+	} else {
+		var parsed difyapi.Import
+		if err := json.Unmarshal(resp.Body, &parsed); err != nil {
+			return nil, fmt.Errorf("failed to unmarshal import confirm response: %w (body: %s)", err, string(resp.Body))
+		}
+		result = importResultFromImport(&parsed)
 	}
 
 	if result.Status == importStatusFailed {
-		return nil, fmt.Errorf("DSL import failed: %s", result.Error)
+		return nil, fmt.Errorf("DSL import confirmation failed: %s", result.Error)
 	}
 
 	return result, nil
@@ -467,76 +559,110 @@ func (c *DifyClient) confirmImport(ctx context.Context, importID string) (*Impor
 
 // AppExport is the response of GET /apps/{app_id}/dsl.
 type AppExport struct {
-	Data      string `json:"data"`
-	DraftHash string `json:"draft_hash"`
+	Data      string
+	DraftHash string
 }
 
 // ExportAppDSL exports an app's current draft DSL.
 func (c *DifyClient) ExportAppDSL(ctx context.Context, appID string) (*AppExport, error) {
-	url := fmt.Sprintf("%s/apps/%s/dsl", c.BaseURL, url.PathEscape(appID))
-	var result AppExport
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.GetAppDslExportApiWithResponse(ctx, appID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from export app DSL")
+	}
+	return &AppExport{
+		Data:      resp.JSON200.Data,
+		DraftHash: derefStr(resp.JSON200.DraftHash),
+	}, nil
 }
 
 // DeleteApp deletes an app; a 404 is reported as an APIError for the caller to ignore.
 func (c *DifyClient) DeleteApp(ctx context.Context, appID string) error {
-	url := fmt.Sprintf("%s/apps/%s", c.BaseURL, url.PathEscape(appID))
-	return c.doJSON(ctx, http.MethodDelete, url, nil, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteAppDescribeApiWithResponse(ctx, appID)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // AppListItem is one row of GET /apps.
 type AppListItem struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Mode        string `json:"mode"`
-	UpdatedAt   string `json:"updated_at"`
-}
-
-type appListResponse struct {
-	HasMore bool          `json:"has_more"`
-	Data    []AppListItem `json:"data"`
+	ID          string
+	Name        string
+	Description string
+	Mode        string
+	UpdatedAt   string
 }
 
 // AccountResponse mirrors GET /openapi/v1/account — the fields the provider
 // needs for workspace resolution.
 type AccountResponse struct {
-	DefaultWorkspaceID string `json:"default_workspace_id"`
+	DefaultWorkspaceID string
 }
 
 // GetAccount returns the token owner's account info. The endpoint is
 // unscoped (no workspace) and is reachable with a PAT.
 func (c *DifyClient) GetAccount(ctx context.Context) (*AccountResponse, error) {
-	var result AccountResponse
-	if err := c.doJSON(ctx, http.MethodGet, c.BaseURL+"/account", nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.GetAccountApiWithResponse(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET /account")
+	}
+	return &AccountResponse{
+		DefaultWorkspaceID: derefStr(resp.JSON200.DefaultWorkspaceId),
+	}, nil
 }
 
 // WorkspaceDetail mirrors GET /openapi/v1/workspaces/{workspace_id}.
-type WorkspaceDetail struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Role      string  `json:"role"`
-	Status    string  `json:"status"`
-	CreatedAt *string `json:"created_at"`
-}
+type WorkspaceDetail = difyapi.WorkspaceDetailResponse
 
 // GetWorkspace reads workspace metadata by ID. Requires Dify >= 1.21.0 for PAT auth.
 func (c *DifyClient) GetWorkspace(ctx context.Context, workspaceID string) (*WorkspaceDetail, error) {
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
 	id := workspaceID
 	if id == "" {
 		id = c.WorkspaceID
 	}
-	var result WorkspaceDetail
-	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("%s/workspaces/%s", c.BaseURL, url.PathEscape(id)), nil, &result); err != nil {
+	resp, err := api.GetWorkspaceByIdApiWithResponse(ctx, id)
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET /workspaces/%s", id)
+	}
+	return resp.JSON200, nil
 }
 
 // ListApps returns apps whose name contains the given substring; an app id
@@ -548,26 +674,61 @@ func (c *DifyClient) ListApps(ctx context.Context, name string) ([]AppListItem, 
 // ListAppsFiltered lists all apps in the workspace matching optional mode and
 // name filters, following server pagination.
 func (c *DifyClient) ListAppsFiltered(ctx context.Context, mode, name string) ([]AppListItem, error) {
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
 	var all []AppListItem
-	for page := 1; ; page++ {
-		query := url.Values{}
-		query.Set("workspace_id", c.WorkspaceID)
-		query.Set("page", strconv.Itoa(page))
-		query.Set("limit", "100")
-		if mode != "" {
-			query.Set("mode", mode)
+	limit := 100
+	var wsUUID *openapi_types.UUID
+	var editors []difyapi.RequestEditorFn
+	if c.WorkspaceID != "" {
+		if parsed, parseErr := uuid.Parse(c.WorkspaceID); parseErr == nil {
+			wsUUID = &parsed
+		} else {
+			wsID := c.WorkspaceID
+			editors = append(editors, func(_ context.Context, req *http.Request) error {
+				q := req.URL.Query()
+				q.Set("workspace_id", wsID)
+				req.URL.RawQuery = q.Encode()
+				return nil
+			})
 		}
-		if name != "" {
-			query.Set("name", name)
+	}
+	for page := 1; ; page++ {
+		p := page
+		params := &difyapi.GetAppListApiParams{
+			WorkspaceId: wsUUID,
+			Page:        &p,
+			Limit:       &limit,
+			Name:        optStrPtr(name),
+		}
+		if mode != "" {
+			m := difyapi.GetAppListApiParamsMode(mode)
+			params.Mode = &m
 		}
 
-		urlStr := fmt.Sprintf("%s/apps?%s", c.BaseURL, query.Encode())
-		var result appListResponse
-		if err := c.doJSON(ctx, http.MethodGet, urlStr, nil, &result); err != nil {
+		resp, err := api.GetAppListApiWithResponse(ctx, params, editors...)
+		if err != nil {
 			return nil, err
 		}
-		all = append(all, result.Data...)
-		if !result.HasMore {
+		if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+			return nil, err
+		}
+		if resp.JSON200 == nil {
+			return all, nil
+		}
+		for _, row := range resp.JSON200.Data {
+			all = append(all, AppListItem{
+				ID:          row.Id,
+				Name:        row.Name,
+				Description: derefStr(row.Description),
+				Mode:        string(row.Mode),
+				UpdatedAt:   derefStr(row.UpdatedAt),
+			})
+		}
+		if !resp.JSON200.HasMore {
 			return all, nil
 		}
 	}
@@ -579,45 +740,84 @@ func (c *DifyClient) ListAppsFiltered(ctx context.Context, mode, name string) ([
 
 // AppEnvVariable is one environment variable row from GET /apps/{app_id}/env.
 type AppEnvVariable struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	ValueType   string `json:"value_type"`
-	Value       any    `json:"value"`
-}
-
-type appEnvVariableListResponse struct {
-	Data []AppEnvVariable `json:"data"`
+	ID          string
+	Name        string
+	Description string
+	ValueType   string
+	Value       any
 }
 
 // AppEnvVariableSetRequest is the payload for PUT /apps/{app_id}/env/{env_id}.
 type AppEnvVariableSetRequest struct {
-	Name        string `json:"name"`
-	ValueType   string `json:"value_type"`
-	Value       any    `json:"value"`
-	Description string `json:"description"`
+	Name        string
+	ValueType   string
+	Value       any
+	Description string
 }
 
 // ListAppEnvVariables lists environment variables on an app's draft workflow.
 func (c *DifyClient) ListAppEnvVariables(ctx context.Context, appID string) ([]AppEnvVariable, error) {
-	urlStr := fmt.Sprintf("%s/apps/%s/env", c.BaseURL, url.PathEscape(appID))
-	var result appEnvVariableListResponse
-	if err := c.doJSON(ctx, http.MethodGet, urlStr, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return result.Data, nil
+
+	resp, err := api.GetAppEnvListApiWithResponse(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, nil
+	}
+	out := make([]AppEnvVariable, 0, len(resp.JSON200.Data))
+	for _, row := range resp.JSON200.Data {
+		out = append(out, AppEnvVariable{
+			ID:          row.Id,
+			Name:        row.Name,
+			Description: derefStr(row.Description),
+			ValueType:   row.ValueType,
+			Value:       row.Value,
+		})
+	}
+	return out, nil
 }
 
 // SetAppEnvVariable adds or replaces one draft environment variable keyed by envID.
 func (c *DifyClient) SetAppEnvVariable(ctx context.Context, appID, envID string, req AppEnvVariableSetRequest) error {
-	urlStr := fmt.Sprintf("%s/apps/%s/env/%s", c.BaseURL, url.PathEscape(appID), url.PathEscape(envID))
-	return c.doJSON(ctx, http.MethodPut, urlStr, req, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	desc := req.Description
+	body := difyapi.PutAppEnvItemApiJSONRequestBody{
+		Name:        req.Name,
+		ValueType:   difyapi.EnvVariableValueType(req.ValueType),
+		Value:       req.Value,
+		Description: &desc,
+	}
+	resp, err := api.PutAppEnvItemApiWithResponse(ctx, appID, envID, body)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // DeleteAppEnvVariable removes one draft environment variable keyed by envID.
 func (c *DifyClient) DeleteAppEnvVariable(ctx context.Context, appID, envID string) error {
-	urlStr := fmt.Sprintf("%s/apps/%s/env/%s", c.BaseURL, url.PathEscape(appID), url.PathEscape(envID))
-	return c.doJSON(ctx, http.MethodDelete, urlStr, nil, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteAppEnvItemApiWithResponse(ctx, appID, envID)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // ---------------------------------------------------------------------------
@@ -626,85 +826,151 @@ func (c *DifyClient) DeleteAppEnvVariable(ctx context.Context, appID, envID stri
 
 // AppAPIKey is one app API key row. created_at/last_used_at are unix seconds.
 type AppAPIKey struct {
-	ID         string `json:"id"`
-	Token      string `json:"token"`
-	CreatedAt  *int64 `json:"created_at"`
-	LastUsedAt *int64 `json:"last_used_at"`
+	ID         string
+	Token      string
+	CreatedAt  *int64
+	LastUsedAt *int64
 }
 
-type appAPIKeyListResponse struct {
-	Data []AppAPIKey `json:"data"`
+func appAPIKeyFromRow(r difyapi.AppApiKeyRow) AppAPIKey {
+	return AppAPIKey{
+		ID:         r.Id,
+		Token:      r.Token,
+		CreatedAt:  intPtrToInt64Ptr(r.CreatedAt),
+		LastUsedAt: intPtrToInt64Ptr(r.LastUsedAt),
+	}
 }
 
 // CreateAppAPIKey creates an API key for an app (201 with the full token).
 func (c *DifyClient) CreateAppAPIKey(ctx context.Context, appID string) (*AppAPIKey, error) {
-	url := fmt.Sprintf("%s/apps/%s/api-keys", c.BaseURL, url.PathEscape(appID))
-	var result AppAPIKey
-	if err := c.doJSON(ctx, http.MethodPost, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PostAppApiKeysApiWithResponse(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("unexpected empty body from POST /apps/%s/api-keys", appID)
+	}
+	key := appAPIKeyFromRow(*resp.JSON201)
+	return &key, nil
 }
 
 // ListAppAPIKeys lists API keys for an app.
 func (c *DifyClient) ListAppAPIKeys(ctx context.Context, appID string) ([]AppAPIKey, error) {
-	url := fmt.Sprintf("%s/apps/%s/api-keys", c.BaseURL, url.PathEscape(appID))
-	var result appAPIKeyListResponse
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return result.Data, nil
+
+	resp, err := api.GetAppApiKeysApiWithResponse(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, nil
+	}
+	out := make([]AppAPIKey, 0, len(resp.JSON200.Data))
+	for _, row := range resp.JSON200.Data {
+		out = append(out, appAPIKeyFromRow(row))
+	}
+	return out, nil
 }
 
-// DeleteAppAPIKey deletes an API key for an app.
+// DeleteAppAPIKey deletes an app API key.
 func (c *DifyClient) DeleteAppAPIKey(ctx context.Context, appID, keyID string) error {
-	url := fmt.Sprintf("%s/apps/%s/api-keys/%s", c.BaseURL, url.PathEscape(appID), url.PathEscape(keyID))
-	return c.doJSON(ctx, http.MethodDelete, url, nil, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteAppApiKeyApiWithResponse(ctx, appID, keyID)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // ---------------------------------------------------------------------------
-// Provider credentials (model and tool providers share the shape)
+// Provider Credential API (model-providers and tool-providers)
 // ---------------------------------------------------------------------------
 
-// CredentialRef is a saved credential reference (id + optional name).
+// CredentialRef is one saved credential returned by describe endpoints (names only, no secrets).
 type CredentialRef struct {
-	ID   string  `json:"id"`
-	Name *string `json:"name"`
+	ID   string
+	Name *string
 }
 
 // CredentialWriteResult mirrors CredentialWriteResponse {id, name, active}.
 type CredentialWriteResult struct {
-	ID     string  `json:"id"`
-	Name   *string `json:"name"`
-	Active bool    `json:"active"`
+	ID     string
+	Name   *string
+	Active bool
 }
 
-type credentialWriteRequest struct {
-	Credentials map[string]any `json:"credentials"`
-	Name        string         `json:"name,omitempty"`
+func credWriteResultFromGenerated(r *difyapi.CredentialWriteResponse) *CredentialWriteResult {
+	return &CredentialWriteResult{
+		ID:     r.Id,
+		Name:   r.Name,
+		Active: r.Active,
+	}
 }
 
-// CustomModelRef is one custom model of a provider, with its active credential.
-type CustomModelRef struct {
-	Model            string         `json:"model"`
-	ModelType        string         `json:"model_type"`
-	ActiveCredential *CredentialRef `json:"active_credential"`
+func credRefFromGenerated(r *difyapi.CredentialRef) *CredentialRef {
+	if r == nil {
+		return nil
+	}
+	return &CredentialRef{
+		ID:   r.Id,
+		Name: r.Name,
+	}
 }
 
-type providerDescribeResponse struct {
-	Credentials       []CredentialRef  `json:"credentials"`
-	ActiveCredential  *CredentialRef   `json:"active_credential"`
-	DefaultCredential *CredentialRef   `json:"default_credential"`
-	CustomModels      []CustomModelRef `json:"custom_models"`
+func credRefsFromGenerated(rs []difyapi.CredentialRef) []CredentialRef {
+	out := make([]CredentialRef, 0, len(rs))
+	for _, r := range rs {
+		out = append(out, CredentialRef{
+			ID:   r.Id,
+			Name: r.Name,
+		})
+	}
+	return out
 }
 
-// credentialIDList returns the ids of a provider's saved credentials.
 func credentialIDs(creds []CredentialRef) map[string]CredentialRef {
 	out := make(map[string]CredentialRef, len(creds))
 	for _, c := range creds {
 		out[c.ID] = c
 	}
 	return out
+}
+
+// CustomModelRef is one custom model reported by describe.model_provider, with
+// its active credential.
+type CustomModelRef struct {
+	Model            string
+	ModelType        string
+	ActiveCredential *CredentialRef
+}
+
+// providerDescribeResponse is the subset of GET /model-providers/{provider}
+// and GET /tool-providers/{provider} the provider resources inspect.
+type providerDescribeResponse struct {
+	Provider          string
+	Configured        bool
+	Credentials       []CredentialRef
+	ActiveCredential  *CredentialRef // model providers
+	DefaultCredential *CredentialRef // tool providers
+	CustomModels      []CustomModelRef
 }
 
 // activeCredentialID returns the id of the credential the provider currently uses
@@ -719,114 +985,242 @@ func activeCredentialID(d *providerDescribeResponse) string {
 	return ""
 }
 
-func (c *DifyClient) describeProvider(ctx context.Context, kind, provider string) (*providerDescribeResponse, error) {
-	// provider is a <path:provider> route segment (e.g. langgenius/openai/openai)
-	// and must be interpolated unescaped so its slashes stay path separators.
-	url := c.workspaceURL("/" + kind + "s/" + provider)
-	var result providerDescribeResponse
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func (c *DifyClient) writeCredential(ctx context.Context, method, kind, provider, credentialID string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	base := c.workspaceURL("/" + kind + "s/" + provider + "/credentials")
-	if credentialID != "" {
-		base += "/" + url.PathEscape(credentialID)
-	}
-	var result CredentialWriteResult
-	if err := c.doJSON(ctx, method, base, credentialWriteRequest{Credentials: credentials, Name: name}, &result); err != nil {
-		return nil, err
-	}
-	return &result, nil
-}
-
-func (c *DifyClient) deleteCredential(ctx context.Context, kind, provider, credentialID string) error {
-	url := c.workspaceURL("/" + kind + "s/" + provider + "/credentials/" + url.PathEscape(credentialID))
-	return c.doJSON(ctx, http.MethodDelete, url, nil, nil)
-}
-
 // DescribeModelProvider returns the saved credentials of a model provider.
 func (c *DifyClient) DescribeModelProvider(ctx context.Context, provider string) (*providerDescribeResponse, error) {
-	return c.describeProvider(ctx, "model-provider", provider)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.GetModelProviderApiWithResponse(ctx, c.WorkspaceID, provider, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from describe model provider")
+	}
+
+	customModels := make([]CustomModelRef, 0, len(resp.JSON200.CustomModels))
+	for _, cm := range resp.JSON200.CustomModels {
+		customModels = append(customModels, CustomModelRef{
+			Model:            cm.Model,
+			ModelType:        cm.ModelType,
+			ActiveCredential: credRefFromGenerated(cm.ActiveCredential),
+		})
+	}
+
+	return &providerDescribeResponse{
+		Provider:         resp.JSON200.Provider,
+		Configured:       resp.JSON200.Configured,
+		Credentials:      credRefsFromGenerated(resp.JSON200.Credentials),
+		ActiveCredential: credRefFromGenerated(resp.JSON200.ActiveCredential),
+		CustomModels:     customModels,
+	}, nil
 }
 
 // CreateModelCredential saves a credential for a model provider (201).
 func (c *DifyClient) CreateModelCredential(ctx context.Context, provider string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	return c.writeCredential(ctx, http.MethodPost, "model-provider", provider, "", credentials, name)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.PostModelProviderCredentialsApiWithResponse(ctx, c.WorkspaceID, provider, difyapi.PostModelProviderCredentialsApiJSONRequestBody{
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("unexpected empty body from create model provider credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON201), nil
 }
 
 // UpdateModelCredential replaces a saved model provider credential (200).
 func (c *DifyClient) UpdateModelCredential(ctx context.Context, provider, credentialID string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	return c.writeCredential(ctx, http.MethodPatch, "model-provider", provider, credentialID, credentials, name)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.PatchModelProviderCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, difyapi.PatchModelProviderCredentialApiJSONRequestBody{
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from update model provider credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON200), nil
 }
 
 // DeleteModelCredential deletes a saved model provider credential.
 func (c *DifyClient) DeleteModelCredential(ctx context.Context, provider, credentialID string) error {
-	return c.deleteCredential(ctx, "model-provider", provider, credentialID)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteModelProviderCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, preservePathSlashes)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // DescribeToolProvider returns the saved credentials of a tool provider.
 func (c *DifyClient) DescribeToolProvider(ctx context.Context, provider string) (*providerDescribeResponse, error) {
-	return c.describeProvider(ctx, "tool-provider", provider)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.GetToolProviderApiWithResponse(ctx, c.WorkspaceID, provider, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from describe tool provider")
+	}
+	return &providerDescribeResponse{
+		Provider:          resp.JSON200.Provider,
+		Configured:        resp.JSON200.Configured,
+		Credentials:       credRefsFromGenerated(resp.JSON200.Credentials),
+		DefaultCredential: credRefFromGenerated(resp.JSON200.DefaultCredential),
+	}, nil
 }
 
 // CreateToolCredential saves a credential for a tool provider (201).
 func (c *DifyClient) CreateToolCredential(ctx context.Context, provider string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	return c.writeCredential(ctx, http.MethodPost, "tool-provider", provider, "", credentials, name)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.PostToolProviderCredentialsApiWithResponse(ctx, c.WorkspaceID, provider, difyapi.PostToolProviderCredentialsApiJSONRequestBody{
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("unexpected empty body from create tool provider credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON201), nil
 }
 
 // UpdateToolCredential replaces a saved tool provider credential (200).
 func (c *DifyClient) UpdateToolCredential(ctx context.Context, provider, credentialID string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	return c.writeCredential(ctx, http.MethodPatch, "tool-provider", provider, credentialID, credentials, name)
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := api.PatchToolProviderCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, difyapi.PatchToolProviderCredentialApiJSONRequestBody{
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from update tool provider credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON200), nil
 }
 
 // DeleteToolCredential deletes a saved tool provider credential.
 func (c *DifyClient) DeleteToolCredential(ctx context.Context, provider, credentialID string) error {
-	return c.deleteCredential(ctx, "tool-provider", provider, credentialID)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteToolProviderCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, preservePathSlashes)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // ---------------------------------------------------------------------------
 // Plugin API
 // ---------------------------------------------------------------------------
 
-// PluginInstallStart is the response of POST /plugins:install.
-type PluginInstallStart struct {
-	TaskID       string `json:"task_id"`
-	AllInstalled bool   `json:"all_installed"`
-}
-
 // PluginTaskPlugin is one plugin row inside a plugin task.
 type PluginTaskPlugin struct {
-	PluginID   string `json:"plugin_id"`
-	Identifier string `json:"identifier"`
-	Status     string `json:"status"`
-	Message    string `json:"message"`
+	PluginID   string
+	Identifier string
+	Status     string
+	Message    string
 }
 
 // PluginTask is the response of GET /plugin-tasks/{task_id}.
 type PluginTask struct {
-	TaskID  string             `json:"task_id"`
-	Status  string             `json:"status"`
-	Plugins []PluginTaskPlugin `json:"plugins"`
+	TaskID  string
+	Status  string
+	Plugins []PluginTaskPlugin
 }
 
 const (
-	pluginTaskPending = "pending"
-	pluginTaskRunning = "running"
-	pluginTaskSuccess = "success"
-	pluginTaskFailed  = "failed"
+	pluginTaskSuccess = string(difyapi.PluginInstallTaskStatusSuccess)
+	pluginTaskFailed  = string(difyapi.PluginInstallTaskStatusFailed)
 )
 
 // pluginTask fetches the current state of a plugin install task.
 func (c *DifyClient) pluginTask(ctx context.Context, taskID string) (*PluginTask, error) {
-	url := c.workspaceURL("/plugin-tasks/" + url.PathEscape(taskID))
-	var result PluginTask
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.GetPluginTaskApiWithResponse(ctx, c.WorkspaceID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET plugin task %s", taskID)
+	}
+	plugins := make([]PluginTaskPlugin, 0, len(resp.JSON200.Plugins))
+	for _, p := range resp.JSON200.Plugins {
+		plugins = append(plugins, PluginTaskPlugin{
+			PluginID:   p.PluginId,
+			Identifier: p.Identifier,
+			Status:     string(p.Status),
+			Message:    p.Message,
+		})
+	}
+	return &PluginTask{
+		TaskID:  resp.JSON200.TaskId,
+		Status:  string(resp.JSON200.Status),
+		Plugins: plugins,
+	}, nil
 }
 
 // waitForPluginTask polls a plugin install task until it succeeds or fails.
@@ -869,47 +1263,82 @@ func (c *DifyClient) waitForPluginTask(ctx context.Context, taskID string) error
 // InstallPlugin starts a marketplace plugin install and waits for the task to
 // finish when the server reports the install is still in flight.
 func (c *DifyClient) InstallPlugin(ctx context.Context, identifier string) error {
-	url := c.workspaceURL("/plugins:install")
-	var start PluginInstallStart
-	if err := c.doJSON(ctx, http.MethodPost, url, map[string]any{
-		"identifiers": []string{identifier},
-	}, &start); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return err
 	}
 
-	if start.AllInstalled {
+	resp, err := api.PostPluginInstallApiWithResponse(ctx, c.WorkspaceID, difyapi.PostPluginInstallApiJSONRequestBody{
+		Identifiers: []string{identifier},
+	})
+	if err != nil {
+		return err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return err
+	}
+	if resp.JSON200 == nil {
+		return fmt.Errorf("unexpected empty body from install plugin")
+	}
+
+	if resp.JSON200.AllInstalled {
 		return nil
 	}
-	return c.waitForPluginTask(ctx, start.TaskID)
+	return c.waitForPluginTask(ctx, resp.JSON200.TaskId)
 }
 
 // PluginInfo is one installed plugin row.
 type PluginInfo struct {
-	PluginID   string `json:"plugin_id"`
-	Identifier string `json:"identifier"`
-	Version    string `json:"version"`
-	Category   string `json:"category"`
-	Source     string `json:"source"`
-}
-
-type pluginListResponse struct {
-	Data []PluginInfo `json:"data"`
+	PluginID   string
+	Identifier string
+	Version    string
+	Category   string
+	Source     string
 }
 
 // ListPlugins lists plugins installed in the workspace.
 func (c *DifyClient) ListPlugins(ctx context.Context) ([]PluginInfo, error) {
-	var result pluginListResponse
-	if err := c.doJSON(ctx, http.MethodGet, c.workspaceURL("/plugins"), nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return result.Data, nil
+
+	resp, err := api.GetPluginsApiWithResponse(ctx, c.WorkspaceID, nil)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, nil
+	}
+	out := make([]PluginInfo, 0, len(resp.JSON200.Data))
+	for _, p := range resp.JSON200.Data {
+		out = append(out, PluginInfo{
+			PluginID:   p.PluginId,
+			Identifier: p.Identifier,
+			Version:    p.Version,
+			Category:   p.Category,
+			Source:     p.Source,
+		})
+	}
+	return out, nil
 }
 
 // UninstallPlugin uninstalls a plugin by plugin_id (e.g. langgenius/openai).
 // plugin_id is a <path:plugin_id> route segment and is interpolated unescaped.
 func (c *DifyClient) UninstallPlugin(ctx context.Context, pluginID string) error {
-	url := c.workspaceURL("/plugins/" + pluginID)
-	return c.doJSON(ctx, http.MethodDelete, url, nil, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeletePluginApiWithResponse(ctx, c.WorkspaceID, pluginID, preservePathSlashes)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // ---------------------------------------------------------------------------
@@ -918,40 +1347,53 @@ func (c *DifyClient) UninstallPlugin(ctx context.Context, pluginID string) error
 
 // ModelInfo is one model row of GET /workspaces/{ws}/models.
 type ModelInfo struct {
-	Provider  string `json:"provider"`
-	Model     string `json:"model"`
-	ModelType string `json:"model_type"`
-	Status    string `json:"status"`
-}
-
-type modelListResponse struct {
-	HasMore bool        `json:"has_more"`
-	Data    []ModelInfo `json:"data"`
+	Provider  string
+	Model     string
+	ModelType string
+	Status    string
 }
 
 // ListModels returns every model in the workspace, following pagination.
 // provider and modelType are optional filters; empty means no filter.
 func (c *DifyClient) ListModels(ctx context.Context, provider, modelType string) ([]ModelInfo, error) {
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
 	var all []ModelInfo
+	limit := 100
 	for page := 1; ; page++ {
-		query := url.Values{}
-		query.Set("page", strconv.Itoa(page))
-		query.Set("limit", "100")
-		if provider != "" {
-			query.Set("provider", provider)
+		p := page
+		params := &difyapi.GetModelsApiParams{
+			Page:     &p,
+			Limit:    &limit,
+			Provider: optStrPtr(provider),
 		}
 		if modelType != "" {
-			query.Set("model_type", modelType)
+			mt := difyapi.GetModelsApiParamsModelType(modelType)
+			params.ModelType = &mt
 		}
 
-		url := c.workspaceURL("/models") + "?" + query.Encode()
-		var result modelListResponse
-		if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+		resp, err := api.GetModelsApiWithResponse(ctx, c.WorkspaceID, params)
+		if err != nil {
 			return nil, err
 		}
-
-		all = append(all, result.Data...)
-		if !result.HasMore {
+		if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+			return nil, err
+		}
+		if resp.JSON200 == nil {
+			return all, nil
+		}
+		for _, m := range resp.JSON200.Data {
+			all = append(all, ModelInfo{
+				Provider:  m.Provider,
+				Model:     m.Model,
+				ModelType: m.ModelType,
+				Status:    m.Status,
+			})
+		}
+		if !resp.JSON200.HasMore {
 			return all, nil
 		}
 	}
@@ -963,137 +1405,233 @@ func (c *DifyClient) ListModels(ctx context.Context, provider, modelType string)
 
 // PublishResult is the response of POST /apps/{app_id}:publish.
 type PublishResult struct {
-	VersionID string  `json:"version_id"`
-	CreatedAt int64   `json:"created_at"`
-	Warning   *string `json:"warning"`
+	VersionID string
+	CreatedAt int64
+	Warning   *string
 }
 
 // PublishApp publishes the app's current draft as a new version and makes the
 // app use it. markedName/markedComment optionally name the version.
 func (c *DifyClient) PublishApp(ctx context.Context, appID, markedName, markedComment string) (*PublishResult, error) {
-	url := fmt.Sprintf("%s/apps/%s:publish", c.BaseURL, url.PathEscape(appID))
-	var result PublishResult
-	if err := c.doJSON(ctx, http.MethodPost, url, map[string]any{
-		"marked_name":    markedName,
-		"marked_comment": markedComment,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	mn := markedName
+	mc := markedComment
+	resp, err := api.PostAppPublishApiWithResponse(ctx, appID, difyapi.PostAppPublishApiJSONRequestBody{
+		MarkedName:    &mn,
+		MarkedComment: &mc,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from publish app")
+	}
+	return &PublishResult{
+		VersionID: resp.JSON200.VersionId,
+		CreatedAt: int64(resp.JSON200.CreatedAt),
+		Warning:   resp.JSON200.Warning,
+	}, nil
 }
 
 // ServiceAPI is the response of the service-api describe/set endpoints
 // (GET/PATCH /apps/{app_id}/service-api or /service-api/agent).
 type ServiceAPI struct {
-	Enabled bool   `json:"enabled"`
-	BaseURL string `json:"base_url"`
-}
-
-// serviceAPIURL returns the app's service-api route; agent apps use the
-// dedicated /service-api/agent variant.
-func (c *DifyClient) serviceAPIURL(appID string, agent bool) string {
-	suffix := "/service-api"
-	if agent {
-		suffix += "/agent"
-	}
-	return fmt.Sprintf("%s/apps/%s%s", c.BaseURL, url.PathEscape(appID), suffix)
+	Enabled bool
+	BaseURL string
 }
 
 // GetServiceAPI reads whether the app's Service API is enabled.
 func (c *DifyClient) GetServiceAPI(ctx context.Context, appID string, agent bool) (*ServiceAPI, error) {
-	var result ServiceAPI
-	if err := c.doJSON(ctx, http.MethodGet, c.serviceAPIURL(appID, agent), nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	if agent {
+		resp, err := api.GetAgentServiceApiApiWithResponse(ctx, appID)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+			return nil, err
+		}
+		if resp.JSON200 == nil {
+			return nil, fmt.Errorf("unexpected empty body from GET agent service-api")
+		}
+		return &ServiceAPI{Enabled: resp.JSON200.Enabled, BaseURL: resp.JSON200.BaseUrl}, nil
+	}
+
+	resp, err := api.GetServiceApiApiWithResponse(ctx, appID)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET service-api")
+	}
+	return &ServiceAPI{Enabled: resp.JSON200.Enabled, BaseURL: resp.JSON200.BaseUrl}, nil
 }
 
 // SetServiceAPI turns the app's Service API on or off.
 func (c *DifyClient) SetServiceAPI(ctx context.Context, appID string, agent, enabled bool) (*ServiceAPI, error) {
-	var result ServiceAPI
-	if err := c.doJSON(ctx, http.MethodPatch, c.serviceAPIURL(appID, agent), map[string]any{
-		"enabled": enabled,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	patch := difyapi.ServiceApiPatch{Enabled: enabled}
+	if agent {
+		resp, err := api.PatchAgentServiceApiApiWithResponse(ctx, appID, patch)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+			return nil, err
+		}
+		if resp.JSON200 == nil {
+			return nil, fmt.Errorf("unexpected empty body from PATCH agent service-api")
+		}
+		return &ServiceAPI{Enabled: resp.JSON200.Enabled, BaseURL: resp.JSON200.BaseUrl}, nil
+	}
+
+	resp, err := api.PatchServiceApiApiWithResponse(ctx, appID, patch)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from PATCH service-api")
+	}
+	return &ServiceAPI{Enabled: resp.JSON200.Enabled, BaseURL: resp.JSON200.BaseUrl}, nil
 }
 
 // ActivateModelProviderCredential makes a saved model provider credential the
 // active one (POST {provider}/credentials/{credential_id}:activate).
 func (c *DifyClient) ActivateModelProviderCredential(ctx context.Context, provider, credentialID string) (*CredentialWriteResult, error) {
-	url := c.workspaceURL("/model-providers/" + provider + "/credentials/" + url.PathEscape(credentialID) + ":activate")
-	var result CredentialWriteResult
-	if err := c.doJSON(ctx, http.MethodPost, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PostModelProviderCredentialActivateApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from activate model provider credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON200), nil
 }
 
 // ---------------------------------------------------------------------------
 // Custom-model credentials (model-providers/{provider}/models/credentials)
 // ---------------------------------------------------------------------------
 
-type modelCredentialRequest struct {
-	Model       string         `json:"model"`
-	ModelType   string         `json:"model_type"`
-	Credentials map[string]any `json:"credentials"`
-	Name        string         `json:"name,omitempty"`
-}
-
 // CreateModelScopedCredential saves a credential for one model of a provider
 // (201). The first credential of a model not yet set up becomes its active one.
 func (c *DifyClient) CreateModelScopedCredential(ctx context.Context, provider, model, modelType string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	url := c.workspaceURL("/model-providers/" + provider + "/models/credentials")
-	var result CredentialWriteResult
-	if err := c.doJSON(ctx, http.MethodPost, url, modelCredentialRequest{
-		Model:       model,
-		ModelType:   modelType,
-		Credentials: credentials,
-		Name:        name,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PostModelCredentialsApiWithResponse(ctx, c.WorkspaceID, provider, difyapi.PostModelCredentialsApiJSONRequestBody{
+		Model:       model,
+		ModelType:   difyapi.ModelType(modelType),
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("unexpected empty body from create model credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON201), nil
 }
 
 // UpdateModelScopedCredential replaces a saved credential of one model (200).
 func (c *DifyClient) UpdateModelScopedCredential(ctx context.Context, provider, model, modelType, credentialID string, credentials map[string]any, name string) (*CredentialWriteResult, error) {
-	url := c.workspaceURL("/model-providers/" + provider + "/models/credentials/" + url.PathEscape(credentialID))
-	var result CredentialWriteResult
-	if err := c.doJSON(ctx, http.MethodPatch, url, modelCredentialRequest{
-		Model:       model,
-		ModelType:   modelType,
-		Credentials: credentials,
-		Name:        name,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PatchModelCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, difyapi.PatchModelCredentialApiJSONRequestBody{
+		Model:       model,
+		ModelType:   difyapi.ModelType(modelType),
+		Credentials: credentials,
+		Name:        optStrPtr(name),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from update model credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON200), nil
 }
 
 // DeleteModelScopedCredential deletes a saved credential of one model;
 // model and model_type travel as required query parameters.
 func (c *DifyClient) DeleteModelScopedCredential(ctx context.Context, provider, model, modelType, credentialID string) error {
-	query := url.Values{}
-	query.Set("model", model)
-	query.Set("model_type", modelType)
-	url := c.workspaceURL("/model-providers/"+provider+"/models/credentials/"+url.PathEscape(credentialID)) + "?" + query.Encode()
-	return c.doJSON(ctx, http.MethodDelete, url, nil, nil)
+	api, err := c.apiClient()
+	if err != nil {
+		return err
+	}
+
+	resp, err := api.DeleteModelCredentialApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, &difyapi.DeleteModelCredentialApiParams{
+		Model:     model,
+		ModelType: difyapi.DeleteModelCredentialApiParamsModelType(modelType),
+	}, preservePathSlashes)
+	if err != nil {
+		return err
+	}
+	return checkStatus(resp.StatusCode(), resp.Body)
 }
 
 // ActivateModelScopedCredential makes a saved credential the active one for
 // one model (POST {provider}/models/credentials/{credential_id}:activate).
 func (c *DifyClient) ActivateModelScopedCredential(ctx context.Context, provider, model, modelType, credentialID string) (*CredentialWriteResult, error) {
-	url := c.workspaceURL("/model-providers/" + provider + "/models/credentials/" + url.PathEscape(credentialID) + ":activate")
-	var result CredentialWriteResult
-	if err := c.doJSON(ctx, http.MethodPost, url, map[string]any{
-		"model":      model,
-		"model_type": modelType,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PostModelCredentialActivateApiWithResponse(ctx, c.WorkspaceID, provider, credentialID, difyapi.PostModelCredentialActivateApiJSONRequestBody{
+		Model:     model,
+		ModelType: difyapi.ModelType(modelType),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from activate model credential")
+	}
+	return credWriteResultFromGenerated(resp.JSON200), nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,34 +1639,50 @@ func (c *DifyClient) ActivateModelScopedCredential(ctx context.Context, provider
 // ---------------------------------------------------------------------------
 
 // DefaultModel is the response of the default-model describe/set endpoints.
-type DefaultModel struct {
-	ModelType string  `json:"model_type"`
-	Provider  *string `json:"provider"`
-	Model     *string `json:"model"`
-}
+type DefaultModel = difyapi.DefaultModelResponse
 
 // GetDefaultModel reads the workspace's default model of one model type;
 // Provider and Model are nil while no default is set.
 func (c *DifyClient) GetDefaultModel(ctx context.Context, modelType string) (*DefaultModel, error) {
-	url := c.workspaceURL("/default-models/" + url.PathEscape(modelType))
-	var result DefaultModel
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.GetDefaultModelApiWithResponse(ctx, c.WorkspaceID, modelType)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET default model")
+	}
+	return resp.JSON200, nil
 }
 
 // SetDefaultModel sets the workspace's default model of one model type.
 func (c *DifyClient) SetDefaultModel(ctx context.Context, modelType, provider, model string) (*DefaultModel, error) {
-	url := c.workspaceURL("/default-models/" + url.PathEscape(modelType))
-	var result DefaultModel
-	if err := c.doJSON(ctx, http.MethodPut, url, map[string]any{
-		"provider": provider,
-		"model":    model,
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.PutDefaultModelApiWithResponse(ctx, c.WorkspaceID, modelType, difyapi.PutDefaultModelApiJSONRequestBody{
+		Provider: provider,
+		Model:    model,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from PUT default model")
+	}
+	return resp.JSON200, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -1137,64 +1691,113 @@ func (c *DifyClient) SetDefaultModel(ctx context.Context, modelType, provider, m
 
 // LoadBalancingEntry is one stored load-balancing entry of a model.
 type LoadBalancingEntry struct {
-	ID           string  `json:"id"`
-	Name         string  `json:"name"`
-	CredentialID *string `json:"credential_id"`
-	Enabled      bool    `json:"enabled"`
-	Inherit      bool    `json:"inherit"`
+	ID           string
+	Name         string
+	CredentialID *string
+	Enabled      bool
+	Inherit      bool
 }
 
 // ModelSettings is the response of the model-settings describe/set endpoints.
 type ModelSettings struct {
-	Model         string `json:"model"`
-	ModelType     string `json:"model_type"`
-	ConfigFrom    string `json:"config_from"`
-	Enabled       bool   `json:"enabled"`
+	Model         string
+	ModelType     string
+	ConfigFrom    string
+	Enabled       bool
 	LoadBalancing struct {
-		Enabled bool                 `json:"enabled"`
-		Entries []LoadBalancingEntry `json:"entries"`
-	} `json:"load_balancing"`
+		Enabled bool
+		Entries []LoadBalancingEntry
+	}
 }
 
 // LoadBalancingEntryRequest is one desired load-balancing entry; a nil
 // CredentialID names the entry that reuses the active credential.
 type LoadBalancingEntryRequest struct {
-	CredentialID *string `json:"credential_id"`
-	Enabled      bool    `json:"enabled"`
+	CredentialID *string
+	Enabled      bool
+}
+
+func modelSettingsFromGenerated(r *difyapi.ModelSettingsResponse) *ModelSettings {
+	out := &ModelSettings{
+		Model:      r.Model,
+		ModelType:  string(r.ModelType),
+		ConfigFrom: string(r.ConfigFrom),
+		Enabled:    r.Enabled,
+	}
+	out.LoadBalancing.Enabled = r.LoadBalancing.Enabled
+	out.LoadBalancing.Entries = make([]LoadBalancingEntry, 0, len(r.LoadBalancing.Entries))
+	for _, e := range r.LoadBalancing.Entries {
+		out.LoadBalancing.Entries = append(out.LoadBalancing.Entries, LoadBalancingEntry{
+			ID:           e.Id,
+			Name:         e.Name,
+			CredentialID: e.CredentialId,
+			Enabled:      e.Enabled,
+			Inherit:      e.Inherit,
+		})
+	}
+	return out
 }
 
 // GetModelSettings reads a model's enablement and load-balancing settings.
 // configFrom selects which credential table the entries reference
 // ("predefined-model" or "custom-model").
 func (c *DifyClient) GetModelSettings(ctx context.Context, provider, model, modelType, configFrom string) (*ModelSettings, error) {
-	query := url.Values{}
-	query.Set("model", model)
-	query.Set("model_type", modelType)
-	query.Set("config_from", configFrom)
-	url := c.workspaceURL("/model-providers/"+provider+"/models/settings") + "?" + query.Encode()
-	var result ModelSettings
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	resp, err := api.GetModelSettingsApiWithResponse(ctx, c.WorkspaceID, provider, &difyapi.GetModelSettingsApiParams{
+		Model:      model,
+		ModelType:  difyapi.GetModelSettingsApiParamsModelType(modelType),
+		ConfigFrom: difyapi.GetModelSettingsApiParamsConfigFrom(configFrom),
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from GET model settings")
+	}
+	return modelSettingsFromGenerated(resp.JSON200), nil
 }
 
 // SetModelSettings replaces a model's enablement and load-balancing settings;
 // entries are declarative — stored entries not listed are deleted.
 func (c *DifyClient) SetModelSettings(ctx context.Context, provider, model, modelType, configFrom string, enabled, lbEnabled bool, entries []LoadBalancingEntryRequest) (*ModelSettings, error) {
-	url := c.workspaceURL("/model-providers/" + provider + "/models/settings")
-	var result ModelSettings
-	if err := c.doJSON(ctx, http.MethodPut, url, map[string]any{
-		"model":       model,
-		"model_type":  modelType,
-		"config_from": configFrom,
-		"enabled":     enabled,
-		"load_balancing": map[string]any{
-			"enabled": lbEnabled,
-			"entries": entries,
-		},
-	}, &result); err != nil {
+	api, err := c.apiClient()
+	if err != nil {
 		return nil, err
 	}
-	return &result, nil
+
+	genEntries := make([]difyapi.LoadBalancingEntryPayload, 0, len(entries))
+	for _, e := range entries {
+		genEntries = append(genEntries, difyapi.LoadBalancingEntryPayload{
+			CredentialId: e.CredentialID,
+			Enabled:      e.Enabled,
+		})
+	}
+
+	resp, err := api.PutModelSettingsApiWithResponse(ctx, c.WorkspaceID, provider, difyapi.PutModelSettingsApiJSONRequestBody{
+		Model:      model,
+		ModelType:  difyapi.ModelType(modelType),
+		ConfigFrom: difyapi.ModelConfigFrom(configFrom),
+		Enabled:    enabled,
+		LoadBalancing: difyapi.LoadBalancingPayload{
+			Enabled: lbEnabled,
+			Entries: genEntries,
+		},
+	}, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON200 == nil {
+		return nil, fmt.Errorf("unexpected empty body from PUT model settings")
+	}
+	return modelSettingsFromGenerated(resp.JSON200), nil
 }
