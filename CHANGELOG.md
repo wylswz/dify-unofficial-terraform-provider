@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Generate typed Go OpenAPI client (`internal/difyapi`) from `api/openapi.json` via `oapi-codegen`
+  and `scripts/sync-openapi.sh`, replacing hand-coded URLs and wire structs across `DifyClient`
+
 ### Added
 
 - Pin upstream Dify acceptance baseline (`scripts/dify-commit`) to Dify CE `1.21.0`

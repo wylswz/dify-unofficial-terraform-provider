@@ -34,7 +34,7 @@ func TestClientGetWorkspace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetWorkspace failed: %v", err)
 	}
-	if ws.ID != "ws-123" || ws.Name != "My Workspace" || ws.Role != "owner" || ws.Status != "normal" {
+	if ws.Id != "ws-123" || ws.Name != "My Workspace" || ws.Role != "owner" || ws.Status != "normal" {
 		t.Fatalf("unexpected workspace: %+v", ws)
 	}
 	if ws.CreatedAt == nil || *ws.CreatedAt != "2026-01-01T00:00:00Z" {

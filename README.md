@@ -75,8 +75,12 @@ make testacc    # acceptance tests against a live Dify (needs TF_ACC=1 + DIFY_*)
 
 # or end-to-end against a real upstream Dify stack pinned to scripts/dify-commit:
 bash scripts/dify-acceptance.sh [path/to/local/dify-repo]
-make lint       # golangci-lint
-make generate   # terraform fmt examples + regenerate docs/ via tfplugindocs
+make lint            # golangci-lint
+make generate-client # regenerate internal/difyapi from api/openapi.json
+make generate        # regenerate OpenAPI client, terraform fmt examples, and docs/ via tfplugindocs
+
+# sync api/openapi.json from upstream Dify at scripts/dify-commit and regenerate the Go client:
+bash scripts/sync-openapi.sh <path/to/local/dify-repo>
 ```
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full development workflow, and [`CHANGELOG.md`](CHANGELOG.md) for release notes. Releases are automated with GoReleaser — see [`.github/workflows/release.yml`](.github/workflows/release.yml).
