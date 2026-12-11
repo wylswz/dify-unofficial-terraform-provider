@@ -98,7 +98,7 @@ func (d *WorkspaceDataSource) Read(ctx context.Context, req datasource.ReadReque
 		return
 	}
 
-	data.ID = types.StringValue(ws.ID)
+	data.ID = types.StringValue(ws.Id)
 	data.Name = types.StringValue(ws.Name)
 	data.Role = types.StringValue(ws.Role)
 	data.Status = types.StringValue(ws.Status)
