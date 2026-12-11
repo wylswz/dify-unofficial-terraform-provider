@@ -98,14 +98,17 @@ func (c *DifyClient) DeleteDataset(ctx context.Context, datasetID string) error 
 	return c.doJSON(ctx, http.MethodDelete, c.workspaceURL("/datasets/"+url.PathEscape(datasetID)), nil, nil)
 }
 
-// ListDatasetIDs returns every knowledge base id in the workspace, following
-// pagination. An optional name filter can be applied server-side via keyword.
-func (c *DifyClient) ListDatasetIDs(ctx context.Context) ([]string, error) {
-	var ids []string
+// ListDatasets returns all accessible knowledge bases in the workspace,
+// optionally filtered by a name substring query, following server pagination.
+func (c *DifyClient) ListDatasets(ctx context.Context, query string) ([]Dataset, error) {
+	var all []Dataset
 	for page := 1; ; page++ {
 		values := url.Values{}
 		values.Set("page", strconv.Itoa(page))
 		values.Set("limit", "100")
+		if query != "" {
+			values.Set("query", query)
+		}
 
 		urlStr := c.workspaceURL("/datasets") + "?" + values.Encode()
 		var result datasetListResponse
@@ -113,13 +116,25 @@ func (c *DifyClient) ListDatasetIDs(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 
-		for _, d := range result.Data {
-			ids = append(ids, d.ID)
-		}
+		all = append(all, result.Data...)
 		if !result.HasMore {
-			return ids, nil
+			return all, nil
 		}
 	}
+}
+
+// ListDatasetIDs returns every knowledge base id in the workspace, following
+// pagination.
+func (c *DifyClient) ListDatasetIDs(ctx context.Context) ([]string, error) {
+	datasets, err := c.ListDatasets(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(datasets))
+	for _, d := range datasets {
+		ids = append(ids, d.ID)
+	}
+	return ids, nil
 }
 
 // ---------------------------------------------------------------------------
