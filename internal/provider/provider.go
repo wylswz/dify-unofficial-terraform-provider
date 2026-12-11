@@ -120,6 +120,7 @@ func (p *DifyProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 func (p *DifyProvider) Resources(ctx context.Context) []func() resource.Resource {
 	return []func() resource.Resource{
 		NewAppResource,
+		NewAppEnvVariableResource,
 		NewModelProviderCredentialResource,
 		NewModelCredentialResource,
 		NewToolProviderCredentialResource,
@@ -139,9 +140,12 @@ func (p *DifyProvider) Resources(ctx context.Context) []func() resource.Resource
 func (p *DifyProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewAppDataSource,
+		NewAppsDataSource,
+		NewDatasetsDataSource,
 		NewModelsDataSource,
 		NewPluginsDataSource,
 		NewToolsDataSource,
+		NewWorkspaceDataSource,
 	}
 }
 

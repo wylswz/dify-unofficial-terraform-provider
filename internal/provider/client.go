@@ -517,23 +517,107 @@ func (c *DifyClient) GetAccount(ctx context.Context) (*AccountResponse, error) {
 	return &result, nil
 }
 
-// ListApps returns the first page (limit 100) of apps whose name contains the
-// given substring; an app id passed as name returns that one app.
-func (c *DifyClient) ListApps(ctx context.Context, name string) ([]AppListItem, error) {
-	query := url.Values{}
-	query.Set("workspace_id", c.WorkspaceID)
-	query.Set("page", "1")
-	query.Set("limit", "100")
-	if name != "" {
-		query.Set("name", name)
-	}
+// WorkspaceDetail mirrors GET /openapi/v1/workspaces/{workspace_id}.
+type WorkspaceDetail struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	Role      string  `json:"role"`
+	Status    string  `json:"status"`
+	CreatedAt *string `json:"created_at"`
+}
 
-	url := fmt.Sprintf("%s/apps?%s", c.BaseURL, query.Encode())
-	var result appListResponse
-	if err := c.doJSON(ctx, http.MethodGet, url, nil, &result); err != nil {
+// GetWorkspace reads workspace metadata by ID. Requires Dify >= 1.21.0 for PAT auth.
+func (c *DifyClient) GetWorkspace(ctx context.Context, workspaceID string) (*WorkspaceDetail, error) {
+	id := workspaceID
+	if id == "" {
+		id = c.WorkspaceID
+	}
+	var result WorkspaceDetail
+	if err := c.doJSON(ctx, http.MethodGet, fmt.Sprintf("%s/workspaces/%s", c.BaseURL, url.PathEscape(id)), nil, &result); err != nil {
+		return nil, err
+	}
+	return &result, nil
+}
+
+// ListApps returns apps whose name contains the given substring; an app id
+// passed as name returns that one app.
+func (c *DifyClient) ListApps(ctx context.Context, name string) ([]AppListItem, error) {
+	return c.ListAppsFiltered(ctx, "", name)
+}
+
+// ListAppsFiltered lists all apps in the workspace matching optional mode and
+// name filters, following server pagination.
+func (c *DifyClient) ListAppsFiltered(ctx context.Context, mode, name string) ([]AppListItem, error) {
+	var all []AppListItem
+	for page := 1; ; page++ {
+		query := url.Values{}
+		query.Set("workspace_id", c.WorkspaceID)
+		query.Set("page", strconv.Itoa(page))
+		query.Set("limit", "100")
+		if mode != "" {
+			query.Set("mode", mode)
+		}
+		if name != "" {
+			query.Set("name", name)
+		}
+
+		urlStr := fmt.Sprintf("%s/apps?%s", c.BaseURL, query.Encode())
+		var result appListResponse
+		if err := c.doJSON(ctx, http.MethodGet, urlStr, nil, &result); err != nil {
+			return nil, err
+		}
+		all = append(all, result.Data...)
+		if !result.HasMore {
+			return all, nil
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// App Environment Variables API (/apps/{app_id}/env)
+// ---------------------------------------------------------------------------
+
+// AppEnvVariable is one environment variable row from GET /apps/{app_id}/env.
+type AppEnvVariable struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ValueType   string `json:"value_type"`
+	Value       any    `json:"value"`
+}
+
+type appEnvVariableListResponse struct {
+	Data []AppEnvVariable `json:"data"`
+}
+
+// AppEnvVariableSetRequest is the payload for PUT /apps/{app_id}/env/{env_id}.
+type AppEnvVariableSetRequest struct {
+	Name        string `json:"name"`
+	ValueType   string `json:"value_type"`
+	Value       any    `json:"value"`
+	Description string `json:"description"`
+}
+
+// ListAppEnvVariables lists environment variables on an app's draft workflow.
+func (c *DifyClient) ListAppEnvVariables(ctx context.Context, appID string) ([]AppEnvVariable, error) {
+	urlStr := fmt.Sprintf("%s/apps/%s/env", c.BaseURL, url.PathEscape(appID))
+	var result appEnvVariableListResponse
+	if err := c.doJSON(ctx, http.MethodGet, urlStr, nil, &result); err != nil {
 		return nil, err
 	}
 	return result.Data, nil
+}
+
+// SetAppEnvVariable adds or replaces one draft environment variable keyed by envID.
+func (c *DifyClient) SetAppEnvVariable(ctx context.Context, appID, envID string, req AppEnvVariableSetRequest) error {
+	urlStr := fmt.Sprintf("%s/apps/%s/env/%s", c.BaseURL, url.PathEscape(appID), url.PathEscape(envID))
+	return c.doJSON(ctx, http.MethodPut, urlStr, req, nil)
+}
+
+// DeleteAppEnvVariable removes one draft environment variable keyed by envID.
+func (c *DifyClient) DeleteAppEnvVariable(ctx context.Context, appID, envID string) error {
+	urlStr := fmt.Sprintf("%s/apps/%s/env/%s", c.BaseURL, url.PathEscape(appID), url.PathEscape(envID))
+	return c.doJSON(ctx, http.MethodDelete, urlStr, nil, nil)
 }
 
 // ---------------------------------------------------------------------------
