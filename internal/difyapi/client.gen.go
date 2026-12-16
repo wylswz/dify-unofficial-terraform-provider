@@ -354,28 +354,31 @@ func (e DeploymentEdition) Valid() bool {
 	}
 }
 
-// Defines values for DeviceFlowErrorResponseError.
+// Defines values for DeviceFlowError.
 const (
-	AccessDenied           DeviceFlowErrorResponseError = "access_denied"
-	AlreadyResolved        DeviceFlowErrorResponseError = "already_resolved"
-	ApprovalOutcomeUnknown DeviceFlowErrorResponseError = "approval_outcome_unknown"
-	ApproveInProgress      DeviceFlowErrorResponseError = "approve_in_progress"
-	AuthorizationPending   DeviceFlowErrorResponseError = "authorization_pending"
-	ExpiredOrUnknown       DeviceFlowErrorResponseError = "expired_or_unknown"
-	ExpiredToken           DeviceFlowErrorResponseError = "expired_token"
-	SlowDown               DeviceFlowErrorResponseError = "slow_down"
-	StateLost              DeviceFlowErrorResponseError = "state_lost"
-	UnsupportedClient      DeviceFlowErrorResponseError = "unsupported_client"
+	AccessDenied           DeviceFlowError = "access_denied"
+	AlreadyResolved        DeviceFlowError = "already_resolved"
+	ApprovalOutcomeUnknown DeviceFlowError = "approval_outcome_unknown"
+	ApprovalSuperseded     DeviceFlowError = "approval_superseded"
+	ApproveInProgress      DeviceFlowError = "approve_in_progress"
+	AuthorizationPending   DeviceFlowError = "authorization_pending"
+	ExpiredOrUnknown       DeviceFlowError = "expired_or_unknown"
+	ExpiredToken           DeviceFlowError = "expired_token"
+	SlowDown               DeviceFlowError = "slow_down"
+	StateLost              DeviceFlowError = "state_lost"
+	UnsupportedClient      DeviceFlowError = "unsupported_client"
 )
 
-// Valid indicates whether the value is a known member of the DeviceFlowErrorResponseError enum.
-func (e DeviceFlowErrorResponseError) Valid() bool {
+// Valid indicates whether the value is a known member of the DeviceFlowError enum.
+func (e DeviceFlowError) Valid() bool {
 	switch e {
 	case AccessDenied:
 		return true
 	case AlreadyResolved:
 		return true
 	case ApprovalOutcomeUnknown:
+		return true
+	case ApprovalSuperseded:
 		return true
 	case ApproveInProgress:
 		return true
@@ -1034,6 +1037,10 @@ const (
 	OpenApiErrorCodeTooManyFiles                          OpenApiErrorCode = "too_many_files"
 	OpenApiErrorCodeTooManyRequests                       OpenApiErrorCode = "too_many_requests"
 	OpenApiErrorCodeTransfersBusy                         OpenApiErrorCode = "transfers_busy"
+	OpenApiErrorCodeTriggerSubscriptionConflict           OpenApiErrorCode = "trigger_subscription_conflict"
+	OpenApiErrorCodeTriggerSubscriptionLimitExceeded      OpenApiErrorCode = "trigger_subscription_limit_exceeded"
+	OpenApiErrorCodeTriggerSubscriptionNotFound           OpenApiErrorCode = "trigger_subscription_not_found"
+	OpenApiErrorCodeTriggerSubscriptionProviderError      OpenApiErrorCode = "trigger_subscription_provider_error"
 	OpenApiErrorCodeTriggerWorkflowServiceModeUnavailable OpenApiErrorCode = "trigger_workflow_service_mode_unavailable"
 	OpenApiErrorCodeUnauthorized                          OpenApiErrorCode = "unauthorized"
 	OpenApiErrorCodeUnknown                               OpenApiErrorCode = "unknown"
@@ -1209,6 +1216,14 @@ func (e OpenApiErrorCode) Valid() bool {
 	case OpenApiErrorCodeTooManyRequests:
 		return true
 	case OpenApiErrorCodeTransfersBusy:
+		return true
+	case OpenApiErrorCodeTriggerSubscriptionConflict:
+		return true
+	case OpenApiErrorCodeTriggerSubscriptionLimitExceeded:
+		return true
+	case OpenApiErrorCodeTriggerSubscriptionNotFound:
+		return true
+	case OpenApiErrorCodeTriggerSubscriptionProviderError:
 		return true
 	case OpenApiErrorCodeTriggerWorkflowServiceModeUnavailable:
 		return true
@@ -3272,14 +3287,15 @@ type DeviceCodeResponse struct {
 	VerificationUri string `json:"verification_uri"`
 }
 
+// DeviceFlowError Device-flow error codes: the RFC 8628 ones plus Dify's own.
+type DeviceFlowError string
+
 // DeviceFlowErrorResponse RFC 8628-style device-flow error. These routes keep the OAuth “{"error": code}“ shape
 // instead of “ErrorBody“ because device clients parse it.
 type DeviceFlowErrorResponse struct {
-	Error DeviceFlowErrorResponseError `json:"error"`
+	// Error Device-flow error codes: the RFC 8628 ones plus Dify's own.
+	Error DeviceFlowError `json:"error"`
 }
-
-// DeviceFlowErrorResponseError defines model for DeviceFlowErrorResponse.Error.
-type DeviceFlowErrorResponseError string
 
 // DeviceLookupQuery defines model for DeviceLookupQuery.
 type DeviceLookupQuery struct {
@@ -5440,6 +5456,115 @@ type TransferredFile struct {
 	Size   int    `json:"size"`
 }
 
+// TriggerEventRow defines model for TriggerEventRow.
+type TriggerEventRow struct {
+	Description string `json:"description"`
+	Label       string `json:"label"`
+	Name        string `json:"name"`
+}
+
+// TriggerProviderDetailResponse defines model for TriggerProviderDetailResponse.
+type TriggerProviderDetailResponse struct {
+	CredentialForm *[]CredentialFormField `json:"credential_form,omitempty"`
+	Description    string                 `json:"description"`
+	Events         *[]TriggerEventRow     `json:"events,omitempty"`
+
+	// Hints Next steps the caller can take
+	Hints                    *[]Hint                   `json:"hints,omitempty"`
+	Label                    string                    `json:"label"`
+	ParameterForm            *[]CredentialFormField    `json:"parameter_form,omitempty"`
+	PluginId                 *string                   `json:"plugin_id,omitempty"`
+	PluginUniqueIdentifier   *string                   `json:"plugin_unique_identifier,omitempty"`
+	Provider                 string                    `json:"provider"`
+	SubscriptionForm         *[]CredentialFormField    `json:"subscription_form,omitempty"`
+	Subscriptions            *[]TriggerSubscriptionRow `json:"subscriptions,omitempty"`
+	SupportedCreationMethods *[]string                 `json:"supported_creation_methods,omitempty"`
+}
+
+// TriggerProviderListResponse defines model for TriggerProviderListResponse.
+type TriggerProviderListResponse struct {
+	Data    []TriggerProviderRow `json:"data"`
+	HasMore bool                 `json:"has_more"`
+
+	// Hints Next steps the caller can take
+	Hints *[]Hint `json:"hints,omitempty"`
+	Limit int     `json:"limit"`
+	Page  int     `json:"page"`
+	Total int     `json:"total"`
+}
+
+// TriggerProviderRow defines model for TriggerProviderRow.
+type TriggerProviderRow struct {
+	Description              string    `json:"description"`
+	EventCount               *int      `json:"event_count,omitempty"`
+	Label                    string    `json:"label"`
+	PluginId                 *string   `json:"plugin_id,omitempty"`
+	PluginUniqueIdentifier   *string   `json:"plugin_unique_identifier,omitempty"`
+	Provider                 string    `json:"provider"`
+	SupportedCreationMethods *[]string `json:"supported_creation_methods,omitempty"`
+}
+
+// TriggerSubscriptionCreatePayload defines model for TriggerSubscriptionCreatePayload.
+type TriggerSubscriptionCreatePayload struct {
+	// CredentialType Credential type: 'unauthorized' (manual properties) or 'api-key'. OAuth2 requires the console.
+	CredentialType *string `json:"credential_type,omitempty"`
+
+	// Credentials API-key credentials for providers supporting api-key creation.
+	Credentials *map[string]any `json:"credentials,omitempty"`
+
+	// Name Display name for this trigger subscription.
+	Name string `json:"name"`
+
+	// Parameters Subscription parameters for providers that auto-create remote webhooks.
+	Parameters *map[string]any `json:"parameters,omitempty"`
+
+	// Properties Provider subscription properties (e.g. verification token, encrypt key, app credentials).
+	Properties *map[string]any `json:"properties,omitempty"`
+
+	// Verify Verify API-key credentials with the provider before creating the subscription.
+	Verify *bool `json:"verify,omitempty"`
+}
+
+// TriggerSubscriptionListResponse defines model for TriggerSubscriptionListResponse.
+type TriggerSubscriptionListResponse struct {
+	Data    []TriggerSubscriptionRow `json:"data"`
+	HasMore bool                     `json:"has_more"`
+
+	// Hints Next steps the caller can take
+	Hints *[]Hint `json:"hints,omitempty"`
+	Limit int     `json:"limit"`
+	Page  int     `json:"page"`
+	Total int     `json:"total"`
+}
+
+// TriggerSubscriptionRow defines model for TriggerSubscriptionRow.
+type TriggerSubscriptionRow struct {
+	CredentialType string          `json:"credential_type"`
+	Credentials    *map[string]any `json:"credentials,omitempty"`
+	Endpoint       string          `json:"endpoint"`
+	Id             string          `json:"id"`
+	Name           string          `json:"name"`
+	Parameters     *map[string]any `json:"parameters,omitempty"`
+	Properties     *map[string]any `json:"properties,omitempty"`
+	Provider       string          `json:"provider"`
+	WorkflowsInUse *int            `json:"workflows_in_use,omitempty"`
+}
+
+// TriggerSubscriptionUpdatePayload defines model for TriggerSubscriptionUpdatePayload.
+type TriggerSubscriptionUpdatePayload struct {
+	// Credentials Updated API-key credentials.
+	Credentials *map[string]any `json:"credentials,omitempty"`
+
+	// Name New display name for the subscription.
+	Name *string `json:"name,omitempty"`
+
+	// Parameters Updated subscription parameters.
+	Parameters *map[string]any `json:"parameters,omitempty"`
+
+	// Properties Updated subscription properties.
+	Properties *map[string]any `json:"properties,omitempty"`
+}
+
 // UploadCommands defines model for UploadCommands.
 type UploadCommands struct {
 	// Powershell Sends the upload from PowerShell
@@ -6393,6 +6518,18 @@ type GetToolsApiParams struct {
 // GetToolsApiParamsProviderType defines parameters for GetToolsApi.
 type GetToolsApiParamsProviderType string
 
+// GetTriggerProvidersApiParams defines parameters for GetTriggerProvidersApi.
+type GetTriggerProvidersApiParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+	Page  *int `form:"page,omitempty" json:"page,omitempty"`
+}
+
+// GetTriggerProviderSubscriptionsApiParams defines parameters for GetTriggerProviderSubscriptionsApi.
+type GetTriggerProviderSubscriptionsApiParams struct {
+	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
+	Page  *int `form:"page,omitempty" json:"page,omitempty"`
+}
+
 // PostAdvancedChatRunApiJSONRequestBody defines body for PostAdvancedChatRunApi for application/json ContentType.
 type PostAdvancedChatRunApiJSONRequestBody = AdvancedChatRunPayload
 
@@ -6602,6 +6739,12 @@ type PostToolProviderCredentialsApiJSONRequestBody = ToolCredentialCreatePayload
 
 // PatchToolProviderCredentialApiJSONRequestBody defines body for PatchToolProviderCredentialApi for application/json ContentType.
 type PatchToolProviderCredentialApiJSONRequestBody = ToolCredentialUpdatePayload
+
+// PostTriggerProviderSubscriptionsApiJSONRequestBody defines body for PostTriggerProviderSubscriptionsApi for application/json ContentType.
+type PostTriggerProviderSubscriptionsApiJSONRequestBody = TriggerSubscriptionCreatePayload
+
+// PatchTriggerProviderSubscriptionApiJSONRequestBody defines body for PatchTriggerProviderSubscriptionApi for application/json ContentType.
+type PatchTriggerProviderSubscriptionApiJSONRequestBody = TriggerSubscriptionUpdatePayload
 
 // PostWorkflowToolsApiJSONRequestBody defines body for PostWorkflowToolsApi for application/json ContentType.
 type PostWorkflowToolsApiJSONRequestBody = WorkflowToolCreatePayload
@@ -10423,6 +10566,37 @@ type ClientInterface interface {
 	// GetToolsApi performs a GET /workspaces/{workspace_id}/tools (the `GetToolsApi` operationId) request.
 	GetToolsApi(ctx context.Context, workspaceId string, params *GetToolsApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// GetTriggerProvidersApi performs a GET /workspaces/{workspace_id}/trigger-providers (the `GetTriggerProvidersApi` operationId) request.
+	GetTriggerProvidersApi(ctx context.Context, workspaceId string, params *GetTriggerProvidersApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTriggerProviderApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
+	GetTriggerProviderApi(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTriggerProviderSubscriptionsApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
+	GetTriggerProviderSubscriptionsApi(ctx context.Context, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTriggerProviderSubscriptionsApiWithBody performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request,
+	// with any type of body and a specified content type.
+	PostTriggerProviderSubscriptionsApiWithBody(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTriggerProviderSubscriptionsApi performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request.
+	// Takes a body of the `application/json` content type.
+	PostTriggerProviderSubscriptionsApi(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderSubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// DeleteTriggerProviderSubscriptionApi performs a DELETE /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `DeleteTriggerProviderSubscriptionApi` operationId) request.
+	DeleteTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetTriggerProviderSubscriptionApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `GetTriggerProviderSubscriptionApi` operationId) request.
+	GetTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchTriggerProviderSubscriptionApiWithBody performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request,
+	// with any type of body and a specified content type.
+	PatchTriggerProviderSubscriptionApiWithBody(ctx context.Context, workspaceId string, provider string, subscriptionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PatchTriggerProviderSubscriptionApi performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request.
+	// Takes a body of the `application/json` content type.
+	PatchTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, body PatchTriggerProviderSubscriptionApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// PostWorkflowToolsApiWithBody Publish a workflow app as a tool
 	//
 	// `workflow_app_id` names a workflow app whose published workflow backs
@@ -13903,6 +14077,127 @@ func (c *Client) PatchToolProviderCredentialApi(ctx context.Context, workspaceId
 // GetToolsApi performs a GET /workspaces/{workspace_id}/tools (the `GetToolsApi` operationId) request.
 func (c *Client) GetToolsApi(ctx context.Context, workspaceId string, params *GetToolsApiParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetToolsApiRequest(c.Server, workspaceId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTriggerProvidersApi performs a GET /workspaces/{workspace_id}/trigger-providers (the `GetTriggerProvidersApi` operationId) request.
+func (c *Client) GetTriggerProvidersApi(ctx context.Context, workspaceId string, params *GetTriggerProvidersApiParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTriggerProvidersApiRequest(c.Server, workspaceId, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTriggerProviderApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
+func (c *Client) GetTriggerProviderApi(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTriggerProviderApiRequest(c.Server, workspaceId, provider)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTriggerProviderSubscriptionsApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
+func (c *Client) GetTriggerProviderSubscriptionsApi(ctx context.Context, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTriggerProviderSubscriptionsApiRequest(c.Server, workspaceId, provider, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTriggerProviderSubscriptionsApiWithBody performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PostTriggerProviderSubscriptionsApiWithBody(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTriggerProviderSubscriptionsApiRequestWithBody(c.Server, workspaceId, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTriggerProviderSubscriptionsApi performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) PostTriggerProviderSubscriptionsApi(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderSubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTriggerProviderSubscriptionsApiRequest(c.Server, workspaceId, provider, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DeleteTriggerProviderSubscriptionApi performs a DELETE /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `DeleteTriggerProviderSubscriptionApi` operationId) request.
+func (c *Client) DeleteTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDeleteTriggerProviderSubscriptionApiRequest(c.Server, workspaceId, provider, subscriptionId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetTriggerProviderSubscriptionApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `GetTriggerProviderSubscriptionApi` operationId) request.
+func (c *Client) GetTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetTriggerProviderSubscriptionApiRequest(c.Server, workspaceId, provider, subscriptionId)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchTriggerProviderSubscriptionApiWithBody performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PatchTriggerProviderSubscriptionApiWithBody(ctx context.Context, workspaceId string, provider string, subscriptionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchTriggerProviderSubscriptionApiRequestWithBody(c.Server, workspaceId, provider, subscriptionId, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PatchTriggerProviderSubscriptionApi performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) PatchTriggerProviderSubscriptionApi(ctx context.Context, workspaceId string, provider string, subscriptionId string, body PatchTriggerProviderSubscriptionApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPatchTriggerProviderSubscriptionApiRequest(c.Server, workspaceId, provider, subscriptionId, body)
 	if err != nil {
 		return nil, err
 	}
@@ -22269,6 +22564,411 @@ func NewGetToolsApiRequest(server string, workspaceId string, params *GetToolsAp
 	return req, nil
 }
 
+// NewGetTriggerProvidersApiRequest constructs an http.Request for the GetTriggerProvidersApi method
+func NewGetTriggerProvidersApiRequest(server string, workspaceId string, params *GetTriggerProvidersApiParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Page != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page", *params.Page, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTriggerProviderApiRequest constructs an http.Request for the GetTriggerProviderApi method
+func NewGetTriggerProviderApiRequest(server string, workspaceId string, provider string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTriggerProviderSubscriptionsApiRequest constructs an http.Request for the GetTriggerProviderSubscriptionsApi method
+func NewGetTriggerProviderSubscriptionsApiRequest(server string, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/subscriptions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+		// queryValues collects non-styled parameters (passthrough, JSON)
+		// that are safe to round-trip through url.Values.Encode().
+		queryValues := queryURL.Query()
+		// rawQueryFragments collects pre-encoded query fragments from
+		// styled parameters, preserving literal commas as delimiters
+		// per the OpenAPI spec (e.g. "color=blue,black,brown").
+		var rawQueryFragments []string
+
+		if params.Limit != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if params.Page != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page", *params.Page, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
+		if encoded := queryValues.Encode(); encoded != "" {
+			rawQueryFragments = append(rawQueryFragments, encoded)
+		}
+		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPostTriggerProviderSubscriptionsApiRequest calls the generic PostTriggerProviderSubscriptionsApi builder with application/json body
+func NewPostTriggerProviderSubscriptionsApiRequest(server string, workspaceId string, provider string, body PostTriggerProviderSubscriptionsApiJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostTriggerProviderSubscriptionsApiRequestWithBody(server, workspaceId, provider, "application/json", bodyReader)
+}
+
+// NewPostTriggerProviderSubscriptionsApiRequestWithBody constructs an http.Request for the PostTriggerProviderSubscriptionsApi method, with any body, and a specified content type
+func NewPostTriggerProviderSubscriptionsApiRequestWithBody(server string, workspaceId string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/subscriptions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewDeleteTriggerProviderSubscriptionApiRequest constructs an http.Request for the DeleteTriggerProviderSubscriptionApi method
+func NewDeleteTriggerProviderSubscriptionApiRequest(server string, workspaceId string, provider string, subscriptionId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "subscription_id", subscriptionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/subscriptions/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetTriggerProviderSubscriptionApiRequest constructs an http.Request for the GetTriggerProviderSubscriptionApi method
+func NewGetTriggerProviderSubscriptionApiRequest(server string, workspaceId string, provider string, subscriptionId string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "subscription_id", subscriptionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/subscriptions/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewPatchTriggerProviderSubscriptionApiRequest calls the generic PatchTriggerProviderSubscriptionApi builder with application/json body
+func NewPatchTriggerProviderSubscriptionApiRequest(server string, workspaceId string, provider string, subscriptionId string, body PatchTriggerProviderSubscriptionApiJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPatchTriggerProviderSubscriptionApiRequestWithBody(server, workspaceId, provider, subscriptionId, "application/json", bodyReader)
+}
+
+// NewPatchTriggerProviderSubscriptionApiRequestWithBody constructs an http.Request for the PatchTriggerProviderSubscriptionApi method, with any body, and a specified content type
+func NewPatchTriggerProviderSubscriptionApiRequestWithBody(server string, workspaceId string, provider string, subscriptionId string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam2 string
+
+	pathParam2, err = runtime.StyleParamWithOptions("simple", false, "subscription_id", subscriptionId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/subscriptions/" + pathParam2
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPatch, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewPostWorkflowToolsApiRequest calls the generic PostWorkflowToolsApi builder with application/json body
 func NewPostWorkflowToolsApiRequest(server string, workspaceId string, body PostWorkflowToolsApiJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -24048,6 +24748,51 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetToolsApiWithResponse(ctx context.Context, workspaceId string, params *GetToolsApiParams, reqEditors ...RequestEditorFn) (*GetToolsApiResponse, error)
+
+	// GetTriggerProvidersApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers (the `GetTriggerProvidersApi` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetTriggerProvidersApiWithResponse(ctx context.Context, workspaceId string, params *GetTriggerProvidersApiParams, reqEditors ...RequestEditorFn) (*GetTriggerProvidersApiResponse, error)
+
+	// GetTriggerProviderApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetTriggerProviderApiWithResponse(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*GetTriggerProviderApiResponse, error)
+
+	// GetTriggerProviderSubscriptionsApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetTriggerProviderSubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams, reqEditors ...RequestEditorFn) (*GetTriggerProviderSubscriptionsApiResponse, error)
+
+	// PostTriggerProviderSubscriptionsApiWithBodyWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	PostTriggerProviderSubscriptionsApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTriggerProviderSubscriptionsApiResponse, error)
+
+	// PostTriggerProviderSubscriptionsApiWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	PostTriggerProviderSubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderSubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTriggerProviderSubscriptionsApiResponse, error)
+
+	// DeleteTriggerProviderSubscriptionApiWithResponse performs a DELETE /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `DeleteTriggerProviderSubscriptionApi` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	DeleteTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*DeleteTriggerProviderSubscriptionApiResponse, error)
+
+	// GetTriggerProviderSubscriptionApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `GetTriggerProviderSubscriptionApi` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*GetTriggerProviderSubscriptionApiResponse, error)
+
+	// PatchTriggerProviderSubscriptionApiWithBodyWithResponse performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	PatchTriggerProviderSubscriptionApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchTriggerProviderSubscriptionApiResponse, error)
+
+	// PatchTriggerProviderSubscriptionApiWithResponse performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	PatchTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, body PatchTriggerProviderSubscriptionApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchTriggerProviderSubscriptionApiResponse, error)
 
 	// PostWorkflowToolsApiWithBodyWithResponse Publish a workflow app as a tool
 	//
@@ -32841,6 +33586,370 @@ func (r GetToolsApiResponse) ContentType() string {
 	return ""
 }
 
+type GetTriggerProvidersApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TriggerProviderListResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorBody
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTriggerProvidersApiResponse) GetJSON200() *TriggerProviderListResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r GetTriggerProvidersApiResponse) GetJSON422() *ErrorBody {
+	return r.JSON422
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTriggerProvidersApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTriggerProvidersApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTriggerProvidersApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTriggerProvidersApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTriggerProvidersApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTriggerProviderApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TriggerProviderDetailResponse
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTriggerProviderApiResponse) GetJSON200() *TriggerProviderDetailResponse {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTriggerProviderApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTriggerProviderApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTriggerProviderApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTriggerProviderApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTriggerProviderApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTriggerProviderSubscriptionsApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TriggerSubscriptionListResponse
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorBody
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTriggerProviderSubscriptionsApiResponse) GetJSON200() *TriggerSubscriptionListResponse {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r GetTriggerProviderSubscriptionsApiResponse) GetJSON422() *ErrorBody {
+	return r.JSON422
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTriggerProviderSubscriptionsApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTriggerProviderSubscriptionsApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTriggerProviderSubscriptionsApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTriggerProviderSubscriptionsApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTriggerProviderSubscriptionsApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PostTriggerProviderSubscriptionsApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *TriggerSubscriptionRow
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorBody
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r PostTriggerProviderSubscriptionsApiResponse) GetJSON201() *TriggerSubscriptionRow {
+	return r.JSON201
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PostTriggerProviderSubscriptionsApiResponse) GetJSON422() *ErrorBody {
+	return r.JSON422
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PostTriggerProviderSubscriptionsApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PostTriggerProviderSubscriptionsApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostTriggerProviderSubscriptionsApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostTriggerProviderSubscriptionsApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostTriggerProviderSubscriptionsApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DeleteTriggerProviderSubscriptionApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SimpleResultResponse
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r DeleteTriggerProviderSubscriptionApiResponse) GetJSON200() *SimpleResultResponse {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r DeleteTriggerProviderSubscriptionApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r DeleteTriggerProviderSubscriptionApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DeleteTriggerProviderSubscriptionApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DeleteTriggerProviderSubscriptionApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DeleteTriggerProviderSubscriptionApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetTriggerProviderSubscriptionApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TriggerSubscriptionRow
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetTriggerProviderSubscriptionApiResponse) GetJSON200() *TriggerSubscriptionRow {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetTriggerProviderSubscriptionApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetTriggerProviderSubscriptionApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetTriggerProviderSubscriptionApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetTriggerProviderSubscriptionApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetTriggerProviderSubscriptionApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type PatchTriggerProviderSubscriptionApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *TriggerSubscriptionRow
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorBody
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r PatchTriggerProviderSubscriptionApiResponse) GetJSON200() *TriggerSubscriptionRow {
+	return r.JSON200
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PatchTriggerProviderSubscriptionApiResponse) GetJSON422() *ErrorBody {
+	return r.JSON422
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PatchTriggerProviderSubscriptionApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PatchTriggerProviderSubscriptionApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PatchTriggerProviderSubscriptionApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PatchTriggerProviderSubscriptionApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PatchTriggerProviderSubscriptionApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type PostWorkflowToolsApiResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -35920,6 +37029,105 @@ func (c *ClientWithResponses) GetToolsApiWithResponse(ctx context.Context, works
 		return nil, err
 	}
 	return ParseGetToolsApiResponse(rsp)
+}
+
+// GetTriggerProvidersApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers (the `GetTriggerProvidersApi` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetTriggerProvidersApiWithResponse(ctx context.Context, workspaceId string, params *GetTriggerProvidersApiParams, reqEditors ...RequestEditorFn) (*GetTriggerProvidersApiResponse, error) {
+	rsp, err := c.GetTriggerProvidersApi(ctx, workspaceId, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTriggerProvidersApiResponse(rsp)
+}
+
+// GetTriggerProviderApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetTriggerProviderApiWithResponse(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*GetTriggerProviderApiResponse, error) {
+	rsp, err := c.GetTriggerProviderApi(ctx, workspaceId, provider, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTriggerProviderApiResponse(rsp)
+}
+
+// GetTriggerProviderSubscriptionsApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetTriggerProviderSubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams, reqEditors ...RequestEditorFn) (*GetTriggerProviderSubscriptionsApiResponse, error) {
+	rsp, err := c.GetTriggerProviderSubscriptionsApi(ctx, workspaceId, provider, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTriggerProviderSubscriptionsApiResponse(rsp)
+}
+
+// PostTriggerProviderSubscriptionsApiWithBodyWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PostTriggerProviderSubscriptionsApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTriggerProviderSubscriptionsApiResponse, error) {
+	rsp, err := c.PostTriggerProviderSubscriptionsApiWithBody(ctx, workspaceId, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTriggerProviderSubscriptionsApiResponse(rsp)
+}
+
+// PostTriggerProviderSubscriptionsApiWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `PostTriggerProviderSubscriptionsApi` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PostTriggerProviderSubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderSubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTriggerProviderSubscriptionsApiResponse, error) {
+	rsp, err := c.PostTriggerProviderSubscriptionsApi(ctx, workspaceId, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTriggerProviderSubscriptionsApiResponse(rsp)
+}
+
+// DeleteTriggerProviderSubscriptionApiWithResponse performs a DELETE /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `DeleteTriggerProviderSubscriptionApi` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) DeleteTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*DeleteTriggerProviderSubscriptionApiResponse, error) {
+	rsp, err := c.DeleteTriggerProviderSubscriptionApi(ctx, workspaceId, provider, subscriptionId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDeleteTriggerProviderSubscriptionApiResponse(rsp)
+}
+
+// GetTriggerProviderSubscriptionApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `GetTriggerProviderSubscriptionApi` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, reqEditors ...RequestEditorFn) (*GetTriggerProviderSubscriptionApiResponse, error) {
+	rsp, err := c.GetTriggerProviderSubscriptionApi(ctx, workspaceId, provider, subscriptionId, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetTriggerProviderSubscriptionApiResponse(rsp)
+}
+
+// PatchTriggerProviderSubscriptionApiWithBodyWithResponse performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PatchTriggerProviderSubscriptionApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PatchTriggerProviderSubscriptionApiResponse, error) {
+	rsp, err := c.PatchTriggerProviderSubscriptionApiWithBody(ctx, workspaceId, provider, subscriptionId, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchTriggerProviderSubscriptionApiResponse(rsp)
+}
+
+// PatchTriggerProviderSubscriptionApiWithResponse performs a PATCH /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id} (the `PatchTriggerProviderSubscriptionApi` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PatchTriggerProviderSubscriptionApiWithResponse(ctx context.Context, workspaceId string, provider string, subscriptionId string, body PatchTriggerProviderSubscriptionApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PatchTriggerProviderSubscriptionApiResponse, error) {
+	rsp, err := c.PatchTriggerProviderSubscriptionApi(ctx, workspaceId, provider, subscriptionId, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePatchTriggerProviderSubscriptionApiResponse(rsp)
 }
 
 // PostWorkflowToolsApiWithBodyWithResponse Publish a workflow app as a tool
@@ -42358,6 +43566,265 @@ func ParseGetToolsApiResponse(rsp *http.Response) (*GetToolsApiResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ToolListResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTriggerProvidersApiResponse parses an HTTP response from a GetTriggerProvidersApiWithResponse call
+func ParseGetTriggerProvidersApiResponse(rsp *http.Response) (*GetTriggerProvidersApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTriggerProvidersApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TriggerProviderListResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTriggerProviderApiResponse parses an HTTP response from a GetTriggerProviderApiWithResponse call
+func ParseGetTriggerProviderApiResponse(rsp *http.Response) (*GetTriggerProviderApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTriggerProviderApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TriggerProviderDetailResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTriggerProviderSubscriptionsApiResponse parses an HTTP response from a GetTriggerProviderSubscriptionsApiWithResponse call
+func ParseGetTriggerProviderSubscriptionsApiResponse(rsp *http.Response) (*GetTriggerProviderSubscriptionsApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTriggerProviderSubscriptionsApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TriggerSubscriptionListResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostTriggerProviderSubscriptionsApiResponse parses an HTTP response from a PostTriggerProviderSubscriptionsApiWithResponse call
+func ParsePostTriggerProviderSubscriptionsApiResponse(rsp *http.Response) (*PostTriggerProviderSubscriptionsApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostTriggerProviderSubscriptionsApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest TriggerSubscriptionRow
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDeleteTriggerProviderSubscriptionApiResponse parses an HTTP response from a DeleteTriggerProviderSubscriptionApiWithResponse call
+func ParseDeleteTriggerProviderSubscriptionApiResponse(rsp *http.Response) (*DeleteTriggerProviderSubscriptionApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DeleteTriggerProviderSubscriptionApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SimpleResultResponse
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetTriggerProviderSubscriptionApiResponse parses an HTTP response from a GetTriggerProviderSubscriptionApiWithResponse call
+func ParseGetTriggerProviderSubscriptionApiResponse(rsp *http.Response) (*GetTriggerProviderSubscriptionApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetTriggerProviderSubscriptionApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TriggerSubscriptionRow
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePatchTriggerProviderSubscriptionApiResponse parses an HTTP response from a PatchTriggerProviderSubscriptionApiWithResponse call
+func ParsePatchTriggerProviderSubscriptionApiResponse(rsp *http.Response) (*PatchTriggerProviderSubscriptionApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PatchTriggerProviderSubscriptionApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest TriggerSubscriptionRow
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

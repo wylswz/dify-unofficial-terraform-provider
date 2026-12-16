@@ -4082,24 +4082,29 @@
         "title": "DeviceCodeResponse",
         "type": "object"
       },
+      "DeviceFlowError": {
+        "description": "Device-flow error codes: the RFC 8628 ones plus Dify's own.",
+        "enum": [
+          "access_denied",
+          "already_resolved",
+          "approval_outcome_unknown",
+          "approval_superseded",
+          "approve_in_progress",
+          "authorization_pending",
+          "expired_or_unknown",
+          "expired_token",
+          "slow_down",
+          "state_lost",
+          "unsupported_client"
+        ],
+        "title": "DeviceFlowError",
+        "type": "string"
+      },
       "DeviceFlowErrorResponse": {
         "description": "RFC 8628-style device-flow error. These routes keep the OAuth ``{\"error\": code}`` shape\ninstead of ``ErrorBody`` because device clients parse it.",
         "properties": {
           "error": {
-            "enum": [
-              "access_denied",
-              "already_resolved",
-              "approval_outcome_unknown",
-              "approve_in_progress",
-              "authorization_pending",
-              "expired_or_unknown",
-              "expired_token",
-              "slow_down",
-              "state_lost",
-              "unsupported_client"
-            ],
-            "title": "Error",
-            "type": "string"
+            "$ref": "#/components/schemas/DeviceFlowError"
           }
         },
         "required": [
@@ -8967,6 +8972,10 @@
           "too_many_files",
           "too_many_requests",
           "transfers_busy",
+          "trigger_subscription_conflict",
+          "trigger_subscription_limit_exceeded",
+          "trigger_subscription_not_found",
+          "trigger_subscription_provider_error",
           "trigger_workflow_service_mode_unavailable",
           "unauthorized",
           "unknown",
@@ -11885,6 +11894,435 @@
           "size"
         ],
         "title": "TransferredFile",
+        "type": "object"
+      },
+      "TriggerEventRow": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "description",
+          "label",
+          "name"
+        ],
+        "title": "TriggerEventRow",
+        "type": "object"
+      },
+      "TriggerProviderDetailResponse": {
+        "properties": {
+          "credential_form": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialFormField"
+            },
+            "title": "Credential Form",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerEventRow"
+            },
+            "title": "Events",
+            "type": "array"
+          },
+          "hints": {
+            "description": "Next steps the caller can take",
+            "items": {
+              "$ref": "#/components/schemas/Hint"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "parameter_form": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialFormField"
+            },
+            "title": "Parameter Form",
+            "type": "array"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plugin Id"
+          },
+          "plugin_unique_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plugin Unique Identifier"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "subscription_form": {
+            "items": {
+              "$ref": "#/components/schemas/CredentialFormField"
+            },
+            "title": "Subscription Form",
+            "type": "array"
+          },
+          "subscriptions": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerSubscriptionRow"
+            },
+            "title": "Subscriptions",
+            "type": "array"
+          },
+          "supported_creation_methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Creation Methods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "description",
+          "label",
+          "provider"
+        ],
+        "title": "TriggerProviderDetailResponse",
+        "type": "object"
+      },
+      "TriggerProviderListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerProviderRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "hints": {
+            "description": "Next steps the caller can take",
+            "items": {
+              "$ref": "#/components/schemas/Hint"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "limit",
+          "page",
+          "total"
+        ],
+        "title": "TriggerProviderListResponse",
+        "type": "object"
+      },
+      "TriggerProviderRow": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "event_count": {
+            "default": 0,
+            "title": "Event Count",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "plugin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plugin Id"
+          },
+          "plugin_unique_identifier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plugin Unique Identifier"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "supported_creation_methods": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Supported Creation Methods",
+            "type": "array"
+          }
+        },
+        "required": [
+          "description",
+          "label",
+          "provider"
+        ],
+        "title": "TriggerProviderRow",
+        "type": "object"
+      },
+      "TriggerSubscriptionCreatePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_type": {
+            "default": "unauthorized",
+            "description": "Credential type: 'unauthorized' (manual properties) or 'api-key'. OAuth2 requires the console.",
+            "title": "Credential Type",
+            "type": "string"
+          },
+          "credentials": {
+            "additionalProperties": true,
+            "description": "API-key credentials for providers supporting api-key creation.",
+            "title": "Credentials",
+            "type": "object"
+          },
+          "name": {
+            "description": "Display name for this trigger subscription.",
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "Subscription parameters for providers that auto-create remote webhooks.",
+            "title": "Parameters",
+            "type": "object"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "description": "Provider subscription properties (e.g. verification token, encrypt key, app credentials).",
+            "title": "Properties",
+            "type": "object"
+          },
+          "verify": {
+            "default": true,
+            "description": "Verify API-key credentials with the provider before creating the subscription.",
+            "title": "Verify",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "TriggerSubscriptionCreatePayload",
+        "type": "object"
+      },
+      "TriggerSubscriptionListResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/TriggerSubscriptionRow"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "hints": {
+            "description": "Next steps the caller can take",
+            "items": {
+              "$ref": "#/components/schemas/Hint"
+            },
+            "title": "Hints",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "data",
+          "has_more",
+          "limit",
+          "page",
+          "total"
+        ],
+        "title": "TriggerSubscriptionListResponse",
+        "type": "object"
+      },
+      "TriggerSubscriptionRow": {
+        "properties": {
+          "credential_type": {
+            "title": "Credential Type",
+            "type": "string"
+          },
+          "credentials": {
+            "additionalProperties": true,
+            "title": "Credentials",
+            "type": "object"
+          },
+          "endpoint": {
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "title": "Parameters",
+            "type": "object"
+          },
+          "properties": {
+            "additionalProperties": true,
+            "title": "Properties",
+            "type": "object"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "workflows_in_use": {
+            "default": 0,
+            "title": "Workflows In Use",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "credential_type",
+          "endpoint",
+          "id",
+          "name",
+          "provider"
+        ],
+        "title": "TriggerSubscriptionRow",
+        "type": "object"
+      },
+      "TriggerSubscriptionUpdatePayload": {
+        "additionalProperties": false,
+        "properties": {
+          "credentials": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Updated API-key credentials.",
+            "title": "Credentials"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "New display name for the subscription.",
+            "title": "Name"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Updated subscription parameters.",
+            "title": "Parameters"
+          },
+          "properties": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Updated subscription properties.",
+            "title": "Properties"
+          }
+        },
+        "title": "TriggerSubscriptionUpdatePayload",
         "type": "object"
       },
       "UploadCommands": {
@@ -18517,7 +18955,7 @@
                 }
               }
             },
-            "description": "Authorization pending, polling too fast, expired, or denied"
+            "description": "Authorization pending, polling too fast, expired, denied, or superseded by a later approval"
           },
           "default": {
             "content": {
@@ -24145,6 +24583,388 @@
           }
         }
       ]
+    },
+    "/workspaces/{workspace_id}/trigger-providers": {
+      "get": {
+        "operationId": "get_trigger_providers_api",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerProviderListResponse"
+                }
+              }
+            },
+            "description": "Trigger providers"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/workspaces/{workspace_id}/trigger-providers/{provider}": {
+      "get": {
+        "operationId": "get_trigger_provider_api",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerProviderDetailResponse"
+                }
+              }
+            },
+            "description": "Trigger provider"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions": {
+      "get": {
+        "operationId": "get_trigger_provider_subscriptions_api",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSubscriptionListResponse"
+                }
+              }
+            },
+            "description": "Trigger subscriptions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "post_trigger_provider_subscriptions_api",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerSubscriptionCreatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSubscriptionRow"
+                }
+              }
+            },
+            "description": "Trigger subscription created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      }
+    },
+    "/workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions/{subscription_id}": {
+      "delete": {
+        "operationId": "delete_trigger_provider_subscription_api",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimpleResultResponse"
+                }
+              }
+            },
+            "description": "Trigger subscription deleted"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      },
+      "get": {
+        "operationId": "get_trigger_provider_subscription_api",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSubscriptionRow"
+                }
+              }
+            },
+            "description": "Trigger subscription"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "subscription_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "patch_trigger_provider_subscription_api",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerSubscriptionUpdatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSubscriptionRow"
+                }
+              }
+            },
+            "description": "Trigger subscription updated"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      }
     },
     "/workspaces/{workspace_id}/workflow-tools": {
       "parameters": [
