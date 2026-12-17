@@ -19,8 +19,9 @@ import (
 )
 
 var (
-	_ resource.Resource                = &TriggerSubscriptionResource{}
-	_ resource.ResourceWithImportState = &TriggerSubscriptionResource{}
+	_ resource.Resource                   = &TriggerSubscriptionResource{}
+	_ resource.ResourceWithImportState    = &TriggerSubscriptionResource{}
+	_ resource.ResourceWithValidateConfig = &TriggerSubscriptionResource{}
 )
 
 func NewTriggerSubscriptionResource() resource.Resource {
@@ -85,24 +86,24 @@ func (r *TriggerSubscriptionResource) Schema(ctx context.Context, req resource.S
 				},
 			},
 			"properties": schema.MapAttribute{
-				MarkdownDescription: "Provider subscription properties (e.g. verification token, encrypt key, app credentials). Sensitive; masked on read.",
+				MarkdownDescription: "Provider subscription properties for manual (`unauthorized`) subscriptions (e.g. verification token, encrypt key, app credentials). Sensitive; masked on read.",
 				ElementType:         types.StringType,
 				Optional:            true,
 				Sensitive:           true,
 			},
 			"parameters": schema.MapAttribute{
-				MarkdownDescription: "Subscription parameters for providers that auto-create remote webhooks.",
+				MarkdownDescription: "Subscription parameters for `api-key` providers that auto-create remote webhooks.",
 				ElementType:         types.StringType,
 				Optional:            true,
 			},
 			"credentials": schema.MapAttribute{
-				MarkdownDescription: "API-key credentials for providers supporting `api-key` creation. Sensitive; masked on read.",
+				MarkdownDescription: "API-key credentials for `api-key` subscriptions (required when `credential_type` is `api-key`). Sensitive; masked on read.",
 				ElementType:         types.StringType,
 				Optional:            true,
 				Sensitive:           true,
 			},
 			"verify": schema.BoolAttribute{
-				MarkdownDescription: "Whether to verify `api-key` credentials with the provider before creating the subscription. Defaults to `true`.",
+				MarkdownDescription: "Whether to verify `api-key` credentials with the provider before creating the subscription (only used when `credential_type` is `api-key`). Defaults to `true`.",
 				Optional:            true,
 				Computed:            true,
 				Default:             booldefault.StaticBool(true),
@@ -119,6 +120,62 @@ func (r *TriggerSubscriptionResource) Schema(ctx context.Context, req resource.S
 				Computed:            true,
 			},
 		},
+	}
+}
+
+func (r *TriggerSubscriptionResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data TriggerSubscriptionResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if data.CredentialType.IsUnknown() {
+		return
+	}
+
+	credType := "unauthorized"
+	if !data.CredentialType.IsNull() {
+		credType = data.CredentialType.ValueString()
+	}
+
+	switch credType {
+	case "unauthorized":
+		if !data.Credentials.IsNull() && !data.Credentials.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("credentials"),
+				"Invalid Attribute Combination",
+				"`credentials` can only be set when `credential_type` is `api-key`.",
+			)
+		}
+		if !data.Parameters.IsNull() && !data.Parameters.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("parameters"),
+				"Invalid Attribute Combination",
+				"`parameters` can only be set when `credential_type` is `api-key`.",
+			)
+		}
+	case "api-key":
+		if !data.Properties.IsNull() && !data.Properties.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("properties"),
+				"Invalid Attribute Combination",
+				"`properties` can only be set when `credential_type` is `unauthorized`.",
+			)
+		}
+		if data.Credentials.IsNull() || (!data.Credentials.IsUnknown() && len(data.Credentials.Elements()) == 0) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("credentials"),
+				"Missing Required Credentials",
+				"`credentials` must be a non-empty map when `credential_type` is `api-key`.",
+			)
+		}
+	default:
+		resp.Diagnostics.AddAttributeError(
+			path.Root("credential_type"),
+			"Invalid Credential Type",
+			fmt.Sprintf("`credential_type` must be `unauthorized` or `api-key`; got %q.", credType),
+		)
 	}
 }
 
@@ -147,20 +204,23 @@ func (r *TriggerSubscriptionResource) Create(ctx context.Context, req resource.C
 		return
 	}
 
-	verify := data.Verify.ValueBool()
 	createReq := TriggerSubscriptionCreateRequest{
 		Name:           data.Name.ValueString(),
 		CredentialType: data.CredentialType.ValueString(),
-		Verify:         &verify,
 	}
-	if !data.Properties.IsNull() && !data.Properties.IsUnknown() {
-		createReq.Properties = credentialsToMap(data.Properties)
-	}
-	if !data.Parameters.IsNull() && !data.Parameters.IsUnknown() {
-		createReq.Parameters = credentialsToMap(data.Parameters)
-	}
-	if !data.Credentials.IsNull() && !data.Credentials.IsUnknown() {
-		createReq.Credentials = credentialsToMap(data.Credentials)
+	if createReq.CredentialType == "api-key" {
+		verify := data.Verify.ValueBool()
+		createReq.Verify = &verify
+		if !data.Parameters.IsNull() && !data.Parameters.IsUnknown() {
+			createReq.Parameters = credentialsToMap(data.Parameters)
+		}
+		if !data.Credentials.IsNull() && !data.Credentials.IsUnknown() {
+			createReq.Credentials = credentialsToMap(data.Credentials)
+		}
+	} else {
+		if !data.Properties.IsNull() && !data.Properties.IsUnknown() {
+			createReq.Properties = credentialsToMap(data.Properties)
+		}
 	}
 
 	sub, err := r.client.CreateTriggerSubscription(ctx, data.ProviderName.ValueString(), createReq)
