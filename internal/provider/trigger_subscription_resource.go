@@ -1,0 +1,358 @@
+// Copyright Dify Corp. 2025
+// SPDX-License-Identifier: MPL-2.0
+
+package provider
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+var (
+	_ resource.Resource                   = &TriggerSubscriptionResource{}
+	_ resource.ResourceWithImportState    = &TriggerSubscriptionResource{}
+	_ resource.ResourceWithValidateConfig = &TriggerSubscriptionResource{}
+)
+
+func NewTriggerSubscriptionResource() resource.Resource {
+	return &TriggerSubscriptionResource{}
+}
+
+// TriggerSubscriptionResource defines the resource implementation.
+type TriggerSubscriptionResource struct {
+	client *DifyClient
+}
+
+// TriggerSubscriptionResourceModel describes the resource data model.
+type TriggerSubscriptionResourceModel struct {
+	ID             types.String `tfsdk:"id"`
+	ProviderName   types.String `tfsdk:"provider_name"`
+	Name           types.String `tfsdk:"name"`
+	CredentialType types.String `tfsdk:"credential_type"`
+	Properties     types.Map    `tfsdk:"properties"`
+	Parameters     types.Map    `tfsdk:"parameters"`
+	Credentials    types.Map    `tfsdk:"credentials"`
+	Verify         types.Bool   `tfsdk:"verify"`
+	Endpoint       types.String `tfsdk:"endpoint"`
+	WorkflowsInUse types.Int64  `tfsdk:"workflows_in_use"`
+}
+
+func (r *TriggerSubscriptionResource) Metadata(ctx context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_trigger_subscription"
+}
+
+func (r *TriggerSubscriptionResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
+	resp.Schema = schema.Schema{
+		MarkdownDescription: "Manages a plugin trigger subscription in Dify (manual `unauthorized` properties or `api-key` credentials; OAuth2 subscriptions require the console). " +
+			"`provider_name` is the trigger provider path such as `langgenius/lark_trigger/lark_trigger`. " +
+			"Secret fields in `properties` and `credentials` are masked by the API on read, so state preserves configured values.",
+
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				MarkdownDescription: "Trigger subscription ID assigned by Dify.",
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"provider_name": schema.StringAttribute{
+				MarkdownDescription: "Trigger provider id (e.g. `langgenius/lark_trigger/lark_trigger`). Changing this forces a new resource.",
+				Required:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"name": schema.StringAttribute{
+				MarkdownDescription: "Display name for this trigger subscription.",
+				Required:            true,
+			},
+			"credential_type": schema.StringAttribute{
+				MarkdownDescription: "Credential type: `unauthorized` (manual properties, default) or `api-key`. Changing this forces a new resource.",
+				Optional:            true,
+				Computed:            true,
+				Default:             stringdefault.StaticString("unauthorized"),
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
+			},
+			"properties": schema.MapAttribute{
+				MarkdownDescription: "Provider subscription properties for manual (`unauthorized`) subscriptions (e.g. verification token, encrypt key, app credentials). Sensitive; masked on read.",
+				ElementType:         types.StringType,
+				Optional:            true,
+				Sensitive:           true,
+			},
+			"parameters": schema.MapAttribute{
+				MarkdownDescription: "Subscription parameters for `api-key` providers that auto-create remote webhooks.",
+				ElementType:         types.StringType,
+				Optional:            true,
+			},
+			"credentials": schema.MapAttribute{
+				MarkdownDescription: "API-key credentials for `api-key` subscriptions (required when `credential_type` is `api-key`). Sensitive; masked on read.",
+				ElementType:         types.StringType,
+				Optional:            true,
+				Sensitive:           true,
+			},
+			"verify": schema.BoolAttribute{
+				MarkdownDescription: "Whether to verify `api-key` credentials with the provider before creating the subscription (only used when `credential_type` is `api-key`). Defaults to `true`.",
+				Optional:            true,
+				Computed:            true,
+				Default:             booldefault.StaticBool(true),
+			},
+			"endpoint": schema.StringAttribute{
+				MarkdownDescription: "Webhook endpoint URL generated by Dify for this subscription.",
+				Computed:            true,
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"workflows_in_use": schema.Int64Attribute{
+				MarkdownDescription: "Number of workflows currently bound to this subscription.",
+				Computed:            true,
+			},
+		},
+	}
+}
+
+func (r *TriggerSubscriptionResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var data TriggerSubscriptionResourceModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if data.CredentialType.IsUnknown() {
+		return
+	}
+
+	credType := "unauthorized"
+	if !data.CredentialType.IsNull() {
+		credType = data.CredentialType.ValueString()
+	}
+
+	switch credType {
+	case "unauthorized":
+		if !data.Credentials.IsNull() && !data.Credentials.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("credentials"),
+				"Invalid Attribute Combination",
+				"`credentials` can only be set when `credential_type` is `api-key`.",
+			)
+		}
+		if !data.Parameters.IsNull() && !data.Parameters.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("parameters"),
+				"Invalid Attribute Combination",
+				"`parameters` can only be set when `credential_type` is `api-key`.",
+			)
+		}
+	case "api-key":
+		if !data.Properties.IsNull() && !data.Properties.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("properties"),
+				"Invalid Attribute Combination",
+				"`properties` can only be set when `credential_type` is `unauthorized`.",
+			)
+		}
+		if data.Credentials.IsNull() || (!data.Credentials.IsUnknown() && len(data.Credentials.Elements()) == 0) {
+			resp.Diagnostics.AddAttributeError(
+				path.Root("credentials"),
+				"Missing Required Credentials",
+				"`credentials` must be a non-empty map when `credential_type` is `api-key`.",
+			)
+		}
+	default:
+		resp.Diagnostics.AddAttributeError(
+			path.Root("credential_type"),
+			"Invalid Credential Type",
+			fmt.Sprintf("`credential_type` must be `unauthorized` or `api-key`; got %q.", credType),
+		)
+	}
+}
+
+func (r *TriggerSubscriptionResource) Configure(ctx context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	if req.ProviderData == nil {
+		return
+	}
+
+	client, ok := req.ProviderData.(*DifyClient)
+	if !ok {
+		resp.Diagnostics.AddError(
+			"Unexpected Resource Configure Type",
+			fmt.Sprintf("Expected *DifyClient, got: %T.", req.ProviderData),
+		)
+		return
+	}
+
+	r.client = client
+}
+
+func (r *TriggerSubscriptionResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var data TriggerSubscriptionResourceModel
+
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	createReq := TriggerSubscriptionCreateRequest{
+		Name:           data.Name.ValueString(),
+		CredentialType: data.CredentialType.ValueString(),
+	}
+	if createReq.CredentialType == "api-key" {
+		verify := data.Verify.ValueBool()
+		createReq.Verify = &verify
+		if !data.Parameters.IsNull() && !data.Parameters.IsUnknown() {
+			createReq.Parameters = credentialsToMap(data.Parameters)
+		}
+		if !data.Credentials.IsNull() && !data.Credentials.IsUnknown() {
+			createReq.Credentials = credentialsToMap(data.Credentials)
+		}
+	} else {
+		if !data.Properties.IsNull() && !data.Properties.IsUnknown() {
+			createReq.Properties = credentialsToMap(data.Properties)
+		}
+	}
+
+	sub, err := r.client.CreateTriggerSubscription(ctx, data.ProviderName.ValueString(), createReq)
+	if err != nil {
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to create trigger subscription: %s", err))
+		return
+	}
+
+	applyTriggerSubscriptionRead(&data, sub)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *TriggerSubscriptionResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var data TriggerSubscriptionResourceModel
+
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	sub, err := r.client.GetTriggerSubscription(ctx, data.ProviderName.ValueString(), data.ID.ValueString())
+	if err != nil {
+		if isNotFound(err) {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read trigger subscription: %s", err))
+		return
+	}
+
+	applyTriggerSubscriptionRead(&data, sub)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &data)...)
+}
+
+func (r *TriggerSubscriptionResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan TriggerSubscriptionResourceModel
+	var state TriggerSubscriptionResourceModel
+
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	updateReq := TriggerSubscriptionUpdateRequest{}
+	changed := false
+
+	if !plan.Name.Equal(state.Name) {
+		n := plan.Name.ValueString()
+		updateReq.Name = &n
+		changed = true
+	}
+	if !plan.Properties.Equal(state.Properties) {
+		if !plan.Properties.IsNull() && !plan.Properties.IsUnknown() {
+			updateReq.Properties = credentialsToMap(plan.Properties)
+		} else {
+			updateReq.Properties = map[string]any{}
+		}
+		changed = true
+	}
+	if !plan.Parameters.Equal(state.Parameters) {
+		if !plan.Parameters.IsNull() && !plan.Parameters.IsUnknown() {
+			updateReq.Parameters = credentialsToMap(plan.Parameters)
+		} else {
+			updateReq.Parameters = map[string]any{}
+		}
+		changed = true
+	}
+	if !plan.Credentials.Equal(state.Credentials) {
+		if !plan.Credentials.IsNull() && !plan.Credentials.IsUnknown() {
+			updateReq.Credentials = credentialsToMap(plan.Credentials)
+		} else {
+			updateReq.Credentials = map[string]any{}
+		}
+		changed = true
+	}
+
+	if changed {
+		sub, err := r.client.UpdateTriggerSubscription(ctx, plan.ProviderName.ValueString(), state.ID.ValueString(), updateReq)
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to update trigger subscription: %s", err))
+			return
+		}
+		applyTriggerSubscriptionRead(&plan, sub)
+	} else {
+		// Only client-side attribute (e.g. verify) changed; refresh state from server.
+		sub, err := r.client.GetTriggerSubscription(ctx, plan.ProviderName.ValueString(), state.ID.ValueString())
+		if err != nil {
+			resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to read trigger subscription: %s", err))
+			return
+		}
+		applyTriggerSubscriptionRead(&plan, sub)
+	}
+
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+func (r *TriggerSubscriptionResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var data TriggerSubscriptionResourceModel
+
+	resp.Diagnostics.Append(req.State.Get(ctx, &data)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	if err := r.client.DeleteTriggerSubscription(ctx, data.ProviderName.ValueString(), data.ID.ValueString()); err != nil && !isNotFound(err) {
+		resp.Diagnostics.AddError("Client Error", fmt.Sprintf("Unable to delete trigger subscription: %s", err))
+		return
+	}
+}
+
+func (r *TriggerSubscriptionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	idx := strings.LastIndex(req.ID, ":")
+	if idx <= 0 || idx == len(req.ID)-1 {
+		resp.Diagnostics.AddError(
+			"Invalid Import ID",
+			fmt.Sprintf("Expected `<provider_name>:<subscription_id>`, got %q.", req.ID),
+		)
+		return
+	}
+	providerName := req.ID[:idx]
+	subscriptionID := req.ID[idx+1:]
+
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("provider_name"), providerName)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), subscriptionID)...)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("verify"), true)...)
+}
+
+func applyTriggerSubscriptionRead(data *TriggerSubscriptionResourceModel, sub *TriggerSubscription) {
+	data.ID = types.StringValue(sub.ID)
+	data.Name = types.StringValue(sub.Name)
+	data.CredentialType = types.StringValue(sub.CredentialType)
+	data.Endpoint = types.StringValue(sub.Endpoint)
+	data.WorkflowsInUse = types.Int64Value(int64(sub.WorkflowsInUse))
+}

@@ -10,13 +10,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
+
+	"github.com/wylswz/dify-unofficial-terraform-provider/internal/difyapi"
 )
 
 // WorkflowRunRequest is the payload for POST /apps/{app_id}/workflow:run.
 type WorkflowRunRequest struct {
-	Inputs map[string]any `json:"inputs,omitempty"`
+	Inputs map[string]any
 }
 
 // workflowStreamEvent mirrors one SSE data payload of the workflow run
@@ -37,9 +38,20 @@ type workflowStreamEvent struct {
 // workflow_finished stream event. The endpoint always answers 200 with a
 // text/event-stream body; workflow failures surface inside the stream.
 func (c *DifyClient) RunWorkflow(ctx context.Context, appID string, req WorkflowRunRequest) (json.RawMessage, error) {
-	runURL := fmt.Sprintf("%s/apps/%s/workflow:run", c.BaseURL, url.PathEscape(appID))
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
 
-	resp, err := c.doRequest(ctx, http.MethodPost, runURL, req)
+	var inputs *map[string]any
+	if len(req.Inputs) > 0 {
+		m := req.Inputs
+		inputs = &m
+	}
+
+	resp, err := api.PostWorkflowRunApi(ctx, appID, difyapi.PostWorkflowRunApiJSONRequestBody{
+		Inputs: inputs,
+	})
 	if err != nil {
 		return nil, err
 	}
