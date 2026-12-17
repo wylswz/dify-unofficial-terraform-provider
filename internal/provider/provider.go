@@ -134,6 +134,7 @@ func (p *DifyProvider) Resources(ctx context.Context) []func() resource.Resource
 		NewDatasetResource,
 		NewDocumentResource,
 		NewDocumentIndexingWaitResource,
+		NewTriggerSubscriptionResource,
 	}
 }
 
@@ -145,6 +146,8 @@ func (p *DifyProvider) DataSources(ctx context.Context) []func() datasource.Data
 		NewModelsDataSource,
 		NewPluginsDataSource,
 		NewToolsDataSource,
+		NewTriggerProviderDataSource,
+		NewTriggerProvidersDataSource,
 		NewWorkspaceDataSource,
 	}
 }
