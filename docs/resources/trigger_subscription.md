@@ -41,10 +41,10 @@ output "lark_webhook_url" {
 ### Optional
 
 - `credential_type` (String) Credential type: `unauthorized` (manual properties, default) or `api-key`. Changing this forces a new resource.
-- `credentials` (Map of String, Sensitive) API-key credentials for providers supporting `api-key` creation. Sensitive; masked on read.
-- `parameters` (Map of String) Subscription parameters for providers that auto-create remote webhooks.
-- `properties` (Map of String, Sensitive) Provider subscription properties (e.g. verification token, encrypt key, app credentials). Sensitive; masked on read.
-- `verify` (Boolean) Whether to verify `api-key` credentials with the provider before creating the subscription. Defaults to `true`.
+- `credentials` (Map of String, Sensitive) API-key credentials for `api-key` subscriptions (required when `credential_type` is `api-key`). Sensitive; masked on read.
+- `parameters` (Map of String) Subscription parameters for `api-key` providers that auto-create remote webhooks.
+- `properties` (Map of String, Sensitive) Provider subscription properties for manual (`unauthorized`) subscriptions (e.g. verification token, encrypt key, app credentials). Sensitive; masked on read.
+- `verify` (Boolean) Whether to verify `api-key` credentials with the provider before creating the subscription (only used when `credential_type` is `api-key`). Defaults to `true`.
 
 ### Read-Only
 

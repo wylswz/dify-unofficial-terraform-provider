@@ -262,32 +262,31 @@ func (c *DifyClient) GetTriggerSubscription(ctx context.Context, provider, subsc
 	return &sub, nil
 }
 
-// CreateTriggerSubscription creates a manual or API-key trigger subscription.
+// CreateTriggerSubscription creates a manual (`unauthorized`) or API-key (`api-key`)
+// trigger subscription using the corresponding upstream endpoint.
 func (c *DifyClient) CreateTriggerSubscription(ctx context.Context, provider string, req TriggerSubscriptionCreateRequest) (*TriggerSubscription, error) {
+	switch req.CredentialType {
+	case "", "unauthorized":
+		return c.createManualTriggerSubscription(ctx, provider, req)
+	case "api-key":
+		return c.createAPIKeyTriggerSubscription(ctx, provider, req)
+	default:
+		return nil, fmt.Errorf("unsupported trigger subscription credential_type %q: expected \"unauthorized\" or \"api-key\"", req.CredentialType)
+	}
+}
+
+func (c *DifyClient) createManualTriggerSubscription(ctx context.Context, provider string, req TriggerSubscriptionCreateRequest) (*TriggerSubscription, error) {
 	api, err := c.apiClient()
 	if err != nil {
 		return nil, err
 	}
 
 	payload := difyapi.TriggerSubscriptionCreatePayload{
-		Name:   req.Name,
-		Verify: req.Verify,
-	}
-	if req.CredentialType != "" {
-		ct := req.CredentialType
-		payload.CredentialType = &ct
+		Name: req.Name,
 	}
 	if len(req.Properties) > 0 {
 		props := req.Properties
 		payload.Properties = &props
-	}
-	if len(req.Parameters) > 0 {
-		params := req.Parameters
-		payload.Parameters = &params
-	}
-	if len(req.Credentials) > 0 {
-		creds := req.Credentials
-		payload.Credentials = &creds
 	}
 
 	resp, err := api.PostTriggerProviderSubscriptionsApiWithResponse(ctx, c.WorkspaceID, provider, payload, preservePathSlashes)
@@ -299,6 +298,40 @@ func (c *DifyClient) CreateTriggerSubscription(ctx context.Context, provider str
 	}
 	if resp.JSON201 == nil {
 		return nil, fmt.Errorf("unexpected empty body from create trigger subscription")
+	}
+	sub := triggerSubscriptionFromRow(*resp.JSON201)
+	return &sub, nil
+}
+
+func (c *DifyClient) createAPIKeyTriggerSubscription(ctx context.Context, provider string, req TriggerSubscriptionCreateRequest) (*TriggerSubscription, error) {
+	api, err := c.apiClient()
+	if err != nil {
+		return nil, err
+	}
+
+	creds := req.Credentials
+	if creds == nil {
+		creds = map[string]any{}
+	}
+	payload := difyapi.TriggerApiKeySubscriptionCreatePayload{
+		Name:        req.Name,
+		Credentials: creds,
+		Verify:      req.Verify,
+	}
+	if len(req.Parameters) > 0 {
+		params := req.Parameters
+		payload.Parameters = &params
+	}
+
+	resp, err := api.PostTriggerProviderApiKeySubscriptionsApiWithResponse(ctx, c.WorkspaceID, provider, payload, preservePathSlashes)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkStatus(resp.StatusCode(), resp.Body); err != nil {
+		return nil, err
+	}
+	if resp.JSON201 == nil {
+		return nil, fmt.Errorf("unexpected empty body from create api-key trigger subscription")
 	}
 	sub := triggerSubscriptionFromRow(*resp.JSON201)
 	return &sub, nil

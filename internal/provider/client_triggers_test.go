@@ -15,6 +15,7 @@ func TestClientTriggerProvidersAndSubscriptionsCRUD(t *testing.T) {
 	const providerID = "langgenius/lark_trigger/lark_trigger"
 
 	var lastCreate map[string]any
+	var lastAPIKeyCreate map[string]any
 	var lastPatch map[string]any
 	deleted := false
 
@@ -43,6 +44,13 @@ func TestClientTriggerProvidersAndSubscriptionsCRUD(t *testing.T) {
 			}
 			w.WriteHeader(http.StatusCreated)
 			_, _ = w.Write([]byte(`{"id":"sub-1","name":"CE Bot","provider":"` + providerID + `","endpoint":"https://dify.local/triggers/plugin/ep-1","credential_type":"unauthorized","properties":{"lark_app_id":"cli_123","lark_app_secret":"***"},"workflows_in_use":0}`))
+
+		case r.Method == http.MethodPost && r.URL.Path == "/openapi/v1/workspaces/ws-1/trigger-providers/"+providerID+"/api-key-subscriptions":
+			if err := json.NewDecoder(r.Body).Decode(&lastAPIKeyCreate); err != nil {
+				t.Errorf("decoding api-key POST body: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"sub-2","name":"Repo Events","provider":"` + providerID + `","endpoint":"https://dify.local/triggers/plugin/ep-2","credential_type":"api-key","credentials":{"api_key":"***"},"parameters":{"repo":"langgenius/dify"},"workflows_in_use":0}`))
 
 		case r.Method == http.MethodGet && r.URL.Path == "/openapi/v1/workspaces/ws-1/trigger-providers/"+providerID+"/subscriptions":
 			_, _ = w.Write([]byte(`{"has_more":false,"page":1,"limit":100,"total":1,"data":[{"id":"sub-1","name":"CE Bot","provider":"` + providerID + `","endpoint":"https://dify.local/triggers/plugin/ep-1","credential_type":"unauthorized","workflows_in_use":0}]}`))
@@ -91,21 +99,56 @@ func TestClientTriggerProvidersAndSubscriptionsCRUD(t *testing.T) {
 		t.Fatalf("unexpected detail: %+v", detail)
 	}
 
-	verify := true
 	created, err := client.CreateTriggerSubscription(ctx, providerID, TriggerSubscriptionCreateRequest{
 		Name:           "CE Bot",
 		CredentialType: "unauthorized",
 		Properties:     map[string]any{"lark_app_id": "cli_123", "lark_app_secret": "sec_456"},
-		Verify:         &verify,
 	})
 	if err != nil {
-		t.Fatalf("CreateTriggerSubscription failed: %v", err)
+		t.Fatalf("CreateTriggerSubscription (manual) failed: %v", err)
 	}
 	if created.ID != "sub-1" || created.Endpoint != "https://dify.local/triggers/plugin/ep-1" {
 		t.Fatalf("unexpected created subscription: %+v", created)
 	}
-	if lastCreate["name"] != "CE Bot" || lastCreate["credential_type"] != "unauthorized" {
-		t.Fatalf("unexpected POST payload: %+v", lastCreate)
+	if lastCreate["name"] != "CE Bot" {
+		t.Fatalf("unexpected manual POST payload: %+v", lastCreate)
+	}
+	if _, hasCT := lastCreate["credential_type"]; hasCT {
+		t.Fatalf("manual POST payload must not include credential_type: %+v", lastCreate)
+	}
+
+	verify := true
+	apiKeyCreated, err := client.CreateTriggerSubscription(ctx, providerID, TriggerSubscriptionCreateRequest{
+		Name:           "Repo Events",
+		CredentialType: "api-key",
+		Credentials:    map[string]any{"api_key": "secret-token"},
+		Parameters:     map[string]any{"repo": "langgenius/dify"},
+		Verify:         &verify,
+	})
+	if err != nil {
+		t.Fatalf("CreateTriggerSubscription (api-key) failed: %v", err)
+	}
+	if apiKeyCreated.ID != "sub-2" || apiKeyCreated.CredentialType != "api-key" {
+		t.Fatalf("unexpected api-key subscription: %+v", apiKeyCreated)
+	}
+	if lastAPIKeyCreate["name"] != "Repo Events" || lastAPIKeyCreate["verify"] != true {
+		t.Fatalf("unexpected api-key POST payload: %+v", lastAPIKeyCreate)
+	}
+	if _, hasCT := lastAPIKeyCreate["credential_type"]; hasCT {
+		t.Fatalf("api-key POST payload must not include credential_type: %+v", lastAPIKeyCreate)
+	}
+	if creds, ok := lastAPIKeyCreate["credentials"].(map[string]any); !ok || creds["api_key"] != "secret-token" {
+		t.Fatalf("unexpected api-key credentials payload: %+v", lastAPIKeyCreate)
+	}
+	if params, ok := lastAPIKeyCreate["parameters"].(map[string]any); !ok || params["repo"] != "langgenius/dify" {
+		t.Fatalf("unexpected api-key parameters payload: %+v", lastAPIKeyCreate)
+	}
+
+	if _, err := client.CreateTriggerSubscription(ctx, providerID, TriggerSubscriptionCreateRequest{
+		Name:           "Unsupported",
+		CredentialType: "oauth2",
+	}); err == nil {
+		t.Fatalf("expected error for unsupported credential_type oauth2")
 	}
 
 	subs, err := client.ListTriggerSubscriptions(ctx, providerID)

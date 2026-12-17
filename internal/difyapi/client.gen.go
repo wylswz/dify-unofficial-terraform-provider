@@ -5456,6 +5456,21 @@ type TransferredFile struct {
 	Size   int    `json:"size"`
 }
 
+// TriggerApiKeySubscriptionCreatePayload API-key subscription: Dify registers the remote webhook with the provider using these credentials.
+type TriggerApiKeySubscriptionCreatePayload struct {
+	// Credentials Values for the provider's credential_form (e.g. api_key).
+	Credentials map[string]any `json:"credentials"`
+
+	// Name Display name for this trigger subscription.
+	Name string `json:"name"`
+
+	// Parameters Values for the provider's parameter_form, used when registering the remote webhook.
+	Parameters *map[string]any `json:"parameters,omitempty"`
+
+	// Verify Verify the credentials with the provider before creating the subscription.
+	Verify *bool `json:"verify,omitempty"`
+}
+
 // TriggerEventRow defines model for TriggerEventRow.
 type TriggerEventRow struct {
 	Description string `json:"description"`
@@ -5504,25 +5519,13 @@ type TriggerProviderRow struct {
 	SupportedCreationMethods *[]string `json:"supported_creation_methods,omitempty"`
 }
 
-// TriggerSubscriptionCreatePayload defines model for TriggerSubscriptionCreatePayload.
+// TriggerSubscriptionCreatePayload Manual subscription: the caller supplies the provider's subscription properties.
 type TriggerSubscriptionCreatePayload struct {
-	// CredentialType Credential type: 'unauthorized' (manual properties) or 'api-key'. OAuth2 requires the console.
-	CredentialType *string `json:"credential_type,omitempty"`
-
-	// Credentials API-key credentials for providers supporting api-key creation.
-	Credentials *map[string]any `json:"credentials,omitempty"`
-
 	// Name Display name for this trigger subscription.
 	Name string `json:"name"`
 
-	// Parameters Subscription parameters for providers that auto-create remote webhooks.
-	Parameters *map[string]any `json:"parameters,omitempty"`
-
-	// Properties Provider subscription properties (e.g. verification token, encrypt key, app credentials).
+	// Properties Values for the provider's subscription_form (e.g. verification token, encrypt key, app id).
 	Properties *map[string]any `json:"properties,omitempty"`
-
-	// Verify Verify API-key credentials with the provider before creating the subscription.
-	Verify *bool `json:"verify,omitempty"`
 }
 
 // TriggerSubscriptionListResponse defines model for TriggerSubscriptionListResponse.
@@ -5552,16 +5555,16 @@ type TriggerSubscriptionRow struct {
 
 // TriggerSubscriptionUpdatePayload defines model for TriggerSubscriptionUpdatePayload.
 type TriggerSubscriptionUpdatePayload struct {
-	// Credentials Updated API-key credentials.
+	// Credentials API-key subscriptions only. Replaces the credentials and re-registers the remote webhook; a value of [__HIDDEN__] keeps the stored secret.
 	Credentials *map[string]any `json:"credentials,omitempty"`
 
 	// Name New display name for the subscription.
 	Name *string `json:"name,omitempty"`
 
-	// Parameters Updated subscription parameters.
+	// Parameters API-key subscriptions only. Replaces the parameters and re-registers the remote webhook.
 	Parameters *map[string]any `json:"parameters,omitempty"`
 
-	// Properties Updated subscription properties.
+	// Properties Manual subscriptions only. Keys to change; keys left out keep their stored values. A value of [__HIDDEN__] also keeps the stored value.
 	Properties *map[string]any `json:"properties,omitempty"`
 }
 
@@ -6739,6 +6742,9 @@ type PostToolProviderCredentialsApiJSONRequestBody = ToolCredentialCreatePayload
 
 // PatchToolProviderCredentialApiJSONRequestBody defines body for PatchToolProviderCredentialApi for application/json ContentType.
 type PatchToolProviderCredentialApiJSONRequestBody = ToolCredentialUpdatePayload
+
+// PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody defines body for PostTriggerProviderApiKeySubscriptionsApi for application/json ContentType.
+type PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody = TriggerApiKeySubscriptionCreatePayload
 
 // PostTriggerProviderSubscriptionsApiJSONRequestBody defines body for PostTriggerProviderSubscriptionsApi for application/json ContentType.
 type PostTriggerProviderSubscriptionsApiJSONRequestBody = TriggerSubscriptionCreatePayload
@@ -10572,6 +10578,14 @@ type ClientInterface interface {
 	// GetTriggerProviderApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
 	GetTriggerProviderApi(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// PostTriggerProviderApiKeySubscriptionsApiWithBody performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request,
+	// with any type of body and a specified content type.
+	PostTriggerProviderApiKeySubscriptionsApiWithBody(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// PostTriggerProviderApiKeySubscriptionsApi performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request.
+	// Takes a body of the `application/json` content type.
+	PostTriggerProviderApiKeySubscriptionsApi(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// GetTriggerProviderSubscriptionsApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
 	GetTriggerProviderSubscriptionsApi(ctx context.Context, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
@@ -14103,6 +14117,34 @@ func (c *Client) GetTriggerProvidersApi(ctx context.Context, workspaceId string,
 // GetTriggerProviderApi performs a GET /workspaces/{workspace_id}/trigger-providers/{provider} (the `GetTriggerProviderApi` operationId) request.
 func (c *Client) GetTriggerProviderApi(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetTriggerProviderApiRequest(c.Server, workspaceId, provider)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTriggerProviderApiKeySubscriptionsApiWithBody performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) PostTriggerProviderApiKeySubscriptionsApiWithBody(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTriggerProviderApiKeySubscriptionsApiRequestWithBody(c.Server, workspaceId, provider, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// PostTriggerProviderApiKeySubscriptionsApi performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) PostTriggerProviderApiKeySubscriptionsApi(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewPostTriggerProviderApiKeySubscriptionsApiRequest(c.Server, workspaceId, provider, body)
 	if err != nil {
 		return nil, err
 	}
@@ -22678,6 +22720,60 @@ func NewGetTriggerProviderApiRequest(server string, workspaceId string, provider
 	return req, nil
 }
 
+// NewPostTriggerProviderApiKeySubscriptionsApiRequest calls the generic PostTriggerProviderApiKeySubscriptionsApi builder with application/json body
+func NewPostTriggerProviderApiKeySubscriptionsApiRequest(server string, workspaceId string, provider string, body PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewPostTriggerProviderApiKeySubscriptionsApiRequestWithBody(server, workspaceId, provider, "application/json", bodyReader)
+}
+
+// NewPostTriggerProviderApiKeySubscriptionsApiRequestWithBody constructs an http.Request for the PostTriggerProviderApiKeySubscriptionsApi method, with any body, and a specified content type
+func NewPostTriggerProviderApiKeySubscriptionsApiRequestWithBody(server string, workspaceId string, provider string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "workspace_id", workspaceId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "provider", provider, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/workspaces/" + pathParam0 + "/trigger-providers/" + pathParam1 + "/api-key-subscriptions"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetTriggerProviderSubscriptionsApiRequest constructs an http.Request for the GetTriggerProviderSubscriptionsApi method
 func NewGetTriggerProviderSubscriptionsApiRequest(server string, workspaceId string, provider string, params *GetTriggerProviderSubscriptionsApiParams) (*http.Request, error) {
 	var err error
@@ -24758,6 +24854,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	GetTriggerProviderApiWithResponse(ctx context.Context, workspaceId string, provider string, reqEditors ...RequestEditorFn) (*GetTriggerProviderApiResponse, error)
+
+	// PostTriggerProviderApiKeySubscriptionsApiWithBodyWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	PostTriggerProviderApiKeySubscriptionsApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTriggerProviderApiKeySubscriptionsApiResponse, error)
+
+	// PostTriggerProviderApiKeySubscriptionsApiWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	PostTriggerProviderApiKeySubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTriggerProviderApiKeySubscriptionsApiResponse, error)
 
 	// GetTriggerProviderSubscriptionsApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
 	//
@@ -33689,6 +33795,61 @@ func (r GetTriggerProviderApiResponse) ContentType() string {
 	return ""
 }
 
+type PostTriggerProviderApiKeySubscriptionsApiResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *TriggerSubscriptionRow
+	// JSON422 the response for an HTTP 422 `application/json` response
+	JSON422 *ErrorBody
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *ErrorBody
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) GetJSON201() *TriggerSubscriptionRow {
+	return r.JSON201
+}
+
+// GetJSON422 returns the response for an HTTP 422 `application/json` response
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) GetJSON422() *ErrorBody {
+	return r.JSON422
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) GetJSONDefault() *ErrorBody {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r PostTriggerProviderApiKeySubscriptionsApiResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetTriggerProviderSubscriptionsApiResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -37051,6 +37212,28 @@ func (c *ClientWithResponses) GetTriggerProviderApiWithResponse(ctx context.Cont
 		return nil, err
 	}
 	return ParseGetTriggerProviderApiResponse(rsp)
+}
+
+// PostTriggerProviderApiKeySubscriptionsApiWithBodyWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PostTriggerProviderApiKeySubscriptionsApiWithBodyWithResponse(ctx context.Context, workspaceId string, provider string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PostTriggerProviderApiKeySubscriptionsApiResponse, error) {
+	rsp, err := c.PostTriggerProviderApiKeySubscriptionsApiWithBody(ctx, workspaceId, provider, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTriggerProviderApiKeySubscriptionsApiResponse(rsp)
+}
+
+// PostTriggerProviderApiKeySubscriptionsApiWithResponse performs a POST /workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions (the `PostTriggerProviderApiKeySubscriptionsApi` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) PostTriggerProviderApiKeySubscriptionsApiWithResponse(ctx context.Context, workspaceId string, provider string, body PostTriggerProviderApiKeySubscriptionsApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PostTriggerProviderApiKeySubscriptionsApiResponse, error) {
+	rsp, err := c.PostTriggerProviderApiKeySubscriptionsApi(ctx, workspaceId, provider, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParsePostTriggerProviderApiKeySubscriptionsApiResponse(rsp)
 }
 
 // GetTriggerProviderSubscriptionsApiWithResponse performs a GET /workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions (the `GetTriggerProviderSubscriptionsApi` operationId) request.
@@ -43650,6 +43833,46 @@ func ParseGetTriggerProviderApiResponse(rsp *http.Response) (*GetTriggerProvider
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParsePostTriggerProviderApiKeySubscriptionsApiResponse parses an HTTP response from a PostTriggerProviderApiKeySubscriptionsApiWithResponse call
+func ParsePostTriggerProviderApiKeySubscriptionsApiResponse(rsp *http.Response) (*PostTriggerProviderApiKeySubscriptionsApiResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &PostTriggerProviderApiKeySubscriptionsApiResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest TriggerSubscriptionRow
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
+		var dest ErrorBody
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest ErrorBody

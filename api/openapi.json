@@ -11896,6 +11896,43 @@
         "title": "TransferredFile",
         "type": "object"
       },
+      "TriggerApiKeySubscriptionCreatePayload": {
+        "additionalProperties": false,
+        "description": "API-key subscription: Dify registers the remote webhook with the provider using these credentials.",
+        "properties": {
+          "credentials": {
+            "additionalProperties": true,
+            "description": "Values for the provider's credential_form (e.g. api_key).",
+            "minProperties": 1,
+            "title": "Credentials",
+            "type": "object"
+          },
+          "name": {
+            "description": "Display name for this trigger subscription.",
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": true,
+            "description": "Values for the provider's parameter_form, used when registering the remote webhook.",
+            "title": "Parameters",
+            "type": "object"
+          },
+          "verify": {
+            "default": true,
+            "description": "Verify the credentials with the provider before creating the subscription.",
+            "title": "Verify",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "credentials",
+          "name"
+        ],
+        "title": "TriggerApiKeySubscriptionCreatePayload",
+        "type": "object"
+      },
       "TriggerEventRow": {
         "properties": {
           "description": {
@@ -12121,42 +12158,19 @@
       },
       "TriggerSubscriptionCreatePayload": {
         "additionalProperties": false,
+        "description": "Manual subscription: the caller supplies the provider's subscription properties.",
         "properties": {
-          "credential_type": {
-            "default": "unauthorized",
-            "description": "Credential type: 'unauthorized' (manual properties) or 'api-key'. OAuth2 requires the console.",
-            "title": "Credential Type",
-            "type": "string"
-          },
-          "credentials": {
-            "additionalProperties": true,
-            "description": "API-key credentials for providers supporting api-key creation.",
-            "title": "Credentials",
-            "type": "object"
-          },
           "name": {
             "description": "Display name for this trigger subscription.",
             "minLength": 1,
             "title": "Name",
             "type": "string"
           },
-          "parameters": {
-            "additionalProperties": true,
-            "description": "Subscription parameters for providers that auto-create remote webhooks.",
-            "title": "Parameters",
-            "type": "object"
-          },
           "properties": {
             "additionalProperties": true,
-            "description": "Provider subscription properties (e.g. verification token, encrypt key, app credentials).",
+            "description": "Values for the provider's subscription_form (e.g. verification token, encrypt key, app id).",
             "title": "Properties",
             "type": "object"
-          },
-          "verify": {
-            "default": true,
-            "description": "Verify API-key credentials with the provider before creating the subscription.",
-            "title": "Verify",
-            "type": "boolean"
           }
         },
         "required": [
@@ -12276,7 +12290,7 @@
               }
             ],
             "default": null,
-            "description": "Updated API-key credentials.",
+            "description": "API-key subscriptions only. Replaces the credentials and re-registers the remote webhook; a value of [__HIDDEN__] keeps the stored secret.",
             "title": "Credentials"
           },
           "name": {
@@ -12304,7 +12318,7 @@
               }
             ],
             "default": null,
-            "description": "Updated subscription parameters.",
+            "description": "API-key subscriptions only. Replaces the parameters and re-registers the remote webhook.",
             "title": "Parameters"
           },
           "properties": {
@@ -12318,7 +12332,7 @@
               }
             ],
             "default": null,
-            "description": "Updated subscription properties.",
+            "description": "Manual subscriptions only. Keys to change; keys left out keep their stored values. A value of [__HIDDEN__] also keeps the stored value.",
             "title": "Properties"
           }
         },
@@ -24704,6 +24718,74 @@
           }
         }
       ]
+    },
+    "/workspaces/{workspace_id}/trigger-providers/{provider}/api-key-subscriptions": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "provider",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "workspace_id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "post_trigger_provider_api_key_subscriptions_api",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerApiKeySubscriptionCreatePayload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerSubscriptionRow"
+                }
+              }
+            },
+            "description": "Trigger subscription created"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            },
+            "description": "Error"
+          }
+        },
+        "tags": [
+          "openapi"
+        ]
+      }
     },
     "/workspaces/{workspace_id}/trigger-providers/{provider}/subscriptions": {
       "get": {
