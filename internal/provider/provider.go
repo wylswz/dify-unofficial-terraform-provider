@@ -121,6 +121,7 @@ func (p *DifyProvider) Resources(ctx context.Context) []func() resource.Resource
 	return []func() resource.Resource{
 		NewAppResource,
 		NewAppEnvVariableResource,
+		NewAppWebAppResource,
 		NewModelProviderCredentialResource,
 		NewModelCredentialResource,
 		NewToolProviderCredentialResource,
@@ -143,12 +144,14 @@ func (p *DifyProvider) DataSources(ctx context.Context) []func() datasource.Data
 		NewAppDataSource,
 		NewAppsDataSource,
 		NewDatasetsDataSource,
+		NewMarketplacePluginsDataSource,
 		NewModelsDataSource,
 		NewPluginsDataSource,
 		NewToolsDataSource,
 		NewTriggerProviderDataSource,
 		NewTriggerProvidersDataSource,
 		NewWorkspaceDataSource,
+		NewWorkspacesDataSource,
 	}
 }
 

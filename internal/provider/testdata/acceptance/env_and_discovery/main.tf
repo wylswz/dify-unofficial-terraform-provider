@@ -33,11 +33,35 @@ variable "secret_value" {
   default   = "sk-initial-secret-value"
 }
 
+variable "webapp_title" {
+  type    = string
+  default = "TF Acceptance WebApp"
+}
+
+variable "webapp_enabled" {
+  type    = bool
+  default = true
+}
+
+variable "webapp_show_steps" {
+  type    = bool
+  default = true
+}
+
 resource "dify_app" "test" {
   dsl_yaml            = file("${path.module}/workflow.yml")
   name                = var.app_name
   description         = "env and discovery acceptance test"
   service_api_enabled = true
+}
+
+resource "dify_app_webapp" "test" {
+  app_id              = dify_app.test.id
+  enabled             = var.webapp_enabled
+  title               = var.webapp_title
+  description         = "Managed by Terraform"
+  default_language    = "en-US"
+  show_workflow_steps = var.webapp_show_steps
 }
 
 resource "dify_app_env_variable" "greeting" {
@@ -72,6 +96,8 @@ resource "dify_dataset" "test" {
 }
 
 data "dify_workspace" "current" {}
+
+data "dify_workspaces" "all" {}
 
 data "dify_apps" "matching" {
   mode       = "workflow"
@@ -110,4 +136,20 @@ output "discovered_app_ids" {
 
 output "discovered_dataset_ids" {
   value = [for d in data.dify_datasets.matching.datasets : d.id]
+}
+
+output "all_workspace_ids" {
+  value = [for ws in data.dify_workspaces.all.workspaces : ws.id]
+}
+
+output "webapp_mode" {
+  value = dify_app_webapp.test.mode
+}
+
+output "webapp_title" {
+  value = dify_app_webapp.test.title
+}
+
+output "webapp_access_token" {
+  value = dify_app_webapp.test.access_token
 }
