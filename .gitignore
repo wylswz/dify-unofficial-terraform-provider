@@ -10,3 +10,4 @@ terraform.tfstate.backup
 secret.*
 # GoReleaser output
 dist/
+.DS_Store

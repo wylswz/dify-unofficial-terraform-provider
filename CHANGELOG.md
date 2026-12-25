@@ -6,17 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-25
+
 ### Changed
 
+- Pin upstream Dify acceptance baseline (`scripts/dify-commit`) and synced OpenAPI schema to Dify CE `1.21.1`
 - Generate typed Go OpenAPI client (`internal/difyapi`) from `api/openapi.json` via `oapi-codegen`
   and `scripts/sync-openapi.sh`, replacing hand-coded URLs and wire structs across `DifyClient`
 
 ### Added
 
-- Pin upstream Dify acceptance baseline (`scripts/dify-commit`) to Dify CE `1.21.0`
 - Resources: `dify_dataset`, `dify_dataset_document`, `dify_dataset_document_indexing_wait`,
-  and `dify_app_env_variable`
-- Data sources: `dify_workspace` (PAT-enabled in Dify 1.21.0), `dify_apps`, and `dify_datasets`
+  `dify_app_env_variable`, and `dify_trigger_subscription`
+- Data sources: `dify_workspace` (PAT-enabled in Dify >= 1.21.0), `dify_apps`, `dify_datasets`,
+  `dify_trigger_provider`, and `dify_trigger_providers`
 - CI workflows for unit tests, lint, acceptance tests, and generated-docs verification
 - GoReleaser-based release workflow and `terraform-registry-manifest.json`
 - `golangci-lint` configuration

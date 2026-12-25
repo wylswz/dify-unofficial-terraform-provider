@@ -962,8 +962,12 @@ func (e ModelType) Valid() bool {
 
 // Defines values for OpenApiErrorCode.
 const (
+	OpenApiErrorCodeAgentAccessDisabled                   OpenApiErrorCode = "agent_access_disabled"
 	OpenApiErrorCodeAgentNotPublished                     OpenApiErrorCode = "agent_not_published"
+	OpenApiErrorCodeAppDeployUnavailable                  OpenApiErrorCode = "app_deploy_unavailable"
+	OpenApiErrorCodeAppInUse                              OpenApiErrorCode = "app_in_use"
 	OpenApiErrorCodeAppModeMismatch                       OpenApiErrorCode = "app_mode_mismatch"
+	OpenApiErrorCodeAppNotPublished                       OpenApiErrorCode = "app_not_published"
 	OpenApiErrorCodeAppUnavailable                        OpenApiErrorCode = "app_unavailable"
 	OpenApiErrorCodeBadGateway                            OpenApiErrorCode = "bad_gateway"
 	OpenApiErrorCodeBadRequest                            OpenApiErrorCode = "bad_request"
@@ -991,6 +995,7 @@ const (
 	OpenApiErrorCodeInvalidParam                          OpenApiErrorCode = "invalid_param"
 	OpenApiErrorCodeJobNotFound                           OpenApiErrorCode = "job_not_found"
 	OpenApiErrorCodeJobNotSupported                       OpenApiErrorCode = "job_not_supported"
+	OpenApiErrorCodeKnowledgeBaseAgentAccessBlocked       OpenApiErrorCode = "knowledge_base_agent_access_blocked"
 	OpenApiErrorCodeKnowledgeFsAccessDenied               OpenApiErrorCode = "knowledge_fs_access_denied"
 	OpenApiErrorCodeKnowledgeFsConflict                   OpenApiErrorCode = "knowledge_fs_conflict"
 	OpenApiErrorCodeKnowledgeFsInvalidRequest             OpenApiErrorCode = "knowledge_fs_invalid_request"
@@ -1067,9 +1072,17 @@ const (
 // Valid indicates whether the value is a known member of the OpenApiErrorCode enum.
 func (e OpenApiErrorCode) Valid() bool {
 	switch e {
+	case OpenApiErrorCodeAgentAccessDisabled:
+		return true
 	case OpenApiErrorCodeAgentNotPublished:
 		return true
+	case OpenApiErrorCodeAppDeployUnavailable:
+		return true
+	case OpenApiErrorCodeAppInUse:
+		return true
 	case OpenApiErrorCodeAppModeMismatch:
+		return true
+	case OpenApiErrorCodeAppNotPublished:
 		return true
 	case OpenApiErrorCodeAppUnavailable:
 		return true
@@ -1124,6 +1137,8 @@ func (e OpenApiErrorCode) Valid() bool {
 	case OpenApiErrorCodeJobNotFound:
 		return true
 	case OpenApiErrorCodeJobNotSupported:
+		return true
+	case OpenApiErrorCodeKnowledgeBaseAgentAccessBlocked:
 		return true
 	case OpenApiErrorCodeKnowledgeFsAccessDenied:
 		return true
@@ -1534,7 +1549,6 @@ func (e ServiceApiDisabledErrorStatus) Valid() bool {
 const (
 	Account        SubjectType = "account"
 	ExternalSso    SubjectType = "external_sso"
-	KnowledgeAgent SubjectType = "knowledge_agent"
 	ResourceAccess SubjectType = "resource_access"
 )
 
@@ -1544,8 +1558,6 @@ func (e SubjectType) Valid() bool {
 	case Account:
 		return true
 	case ExternalSso:
-		return true
-	case KnowledgeAgent:
 		return true
 	case ResourceAccess:
 		return true
@@ -1905,33 +1917,6 @@ func (e GetAppRunListApiParamsTriggeredFrom) Valid() bool {
 	case GetAppRunListApiParamsTriggeredFromAppRun:
 		return true
 	case GetAppRunListApiParamsTriggeredFromDebugging:
-		return true
-	default:
-		return false
-	}
-}
-
-// Defines values for GetPermittedExternalAppsListApiParamsMode.
-const (
-	GetPermittedExternalAppsListApiParamsModeAdvancedChat GetPermittedExternalAppsListApiParamsMode = "advanced-chat"
-	GetPermittedExternalAppsListApiParamsModeAgentChat    GetPermittedExternalAppsListApiParamsMode = "agent-chat"
-	GetPermittedExternalAppsListApiParamsModeChat         GetPermittedExternalAppsListApiParamsMode = "chat"
-	GetPermittedExternalAppsListApiParamsModeCompletion   GetPermittedExternalAppsListApiParamsMode = "completion"
-	GetPermittedExternalAppsListApiParamsModeWorkflow     GetPermittedExternalAppsListApiParamsMode = "workflow"
-)
-
-// Valid indicates whether the value is a known member of the GetPermittedExternalAppsListApiParamsMode enum.
-func (e GetPermittedExternalAppsListApiParamsMode) Valid() bool {
-	switch e {
-	case GetPermittedExternalAppsListApiParamsModeAdvancedChat:
-		return true
-	case GetPermittedExternalAppsListApiParamsModeAgentChat:
-		return true
-	case GetPermittedExternalAppsListApiParamsModeChat:
-		return true
-	case GetPermittedExternalAppsListApiParamsModeCompletion:
-		return true
-	case GetPermittedExternalAppsListApiParamsModeWorkflow:
 		return true
 	default:
 		return false
@@ -2356,10 +2341,10 @@ type AdvancedChatNodeRunPayload struct {
 	// Files Files keyed by the file variable name (a start variable or #node.var#)
 	Files *map[string]AdvancedChatNodeRunPayload_Files_AdditionalProperties `json:"files,omitempty"`
 
-	// Inputs Overrides for what the last draft run saved, keyed by variable reference such as #llm.text#
+	// Inputs Overrides for what the last draft run saved. Keys are the node's own inputs and depend on its type: a reference to another node's output such as #<node_id>.text# (node id, not title), or a local variable name such as arg1 for a template transform. An input the node does not read, or an environment variable, is rejected with the list of inputs it reads. A start node takes its own variables and is not checked.
 	Inputs *map[string]any `json:"inputs,omitempty"`
 
-	// Query The user message the node sees as sys.query
+	// Query The user message the node sees as sys.query.
 	Query *string `json:"query,omitempty"`
 }
 
@@ -2810,8 +2795,10 @@ type AppInfoPatchIconType string
 
 // AppListQuery mode is a closed enum of listable app types.
 type AppListQuery struct {
-	Limit *int              `json:"limit,omitempty"`
-	Mode  *SupportedAppType `json:"mode,omitempty"`
+	Limit *int `json:"limit,omitempty"`
+
+	// Mode Only list apps of this type
+	Mode *SupportedAppType `json:"mode,omitempty"`
 
 	// Name Filter by a name substring; an app id returns that one app and ignores `mode`
 	Name *string `json:"name,omitempty"`
@@ -3499,7 +3486,7 @@ type DslCheckResponse struct {
 	Valid bool `json:"valid"`
 }
 
-// DslImportWarning Portable DSL reference that could not be restored in the target workspace.
+// DslImportWarning Something an import could not carry over as written, such as a reference missing in the target workspace.
 type DslImportWarning struct {
 	Code    string          `json:"code"`
 	Details *map[string]any `json:"details,omitempty"`
@@ -3560,19 +3547,11 @@ type EnvVariableSetPayload struct {
 	// Value The value; sending the masked value of an existing secret keeps the stored one
 	Value any `json:"value"`
 
-	// ValueType Value types the draft environment-variable ``set`` op accepts.
-	//
-	// A curated subset of ``SegmentType``: what the console's environment-variable editor
-	// allows (``ENVIRONMENT_VARIABLE_SUPPORTED_TYPES`` in controllers/console/app/workflow.py).
-	// Members reference ``SegmentType.*.value`` so the subset relationship is type-checked.
+	// ValueType Value types a draft environment variable can hold.
 	ValueType EnvVariableValueType `json:"value_type"`
 }
 
-// EnvVariableValueType Value types the draft environment-variable “set“ op accepts.
-//
-// A curated subset of “SegmentType“: what the console's environment-variable editor
-// allows (“ENVIRONMENT_VARIABLE_SUPPORTED_TYPES“ in controllers/console/app/workflow.py).
-// Members reference “SegmentType.*.value“ so the subset relationship is type-checked.
+// EnvVariableValueType Value types a draft environment variable can hold.
 type EnvVariableValueType string
 
 // ErrorBody Canonical non-2xx body. “code“ is typed “str“ (not the enum) so the
@@ -4307,8 +4286,10 @@ type MemberInvitePayloadRole string
 
 // MemberInviteResponse defines model for MemberInviteResponse.
 type MemberInviteResponse struct {
-	Email     string                      `json:"email"`
-	InviteUrl string                      `json:"invite_url"`
+	Email string `json:"email"`
+
+	// InviteUrl Null when the account joined at once and needs no link
+	InviteUrl *string                     `json:"invite_url"`
 	MemberId  string                      `json:"member_id"`
 	Result    *MemberInviteResponseResult `json:"result,omitempty"`
 	Role      string                      `json:"role"`
@@ -4543,7 +4524,7 @@ type NodeRunPayload struct {
 	// Files Files keyed by the file variable name (a start variable or #node.var#)
 	Files *map[string]NodeRunPayload_Files_AdditionalProperties `json:"files,omitempty"`
 
-	// Inputs Overrides for what the last draft run saved, keyed by variable reference such as #llm.text#
+	// Inputs Overrides for what the last draft run saved. Keys are the node's own inputs and depend on its type: a reference to another node's output such as #<node_id>.text# (node id, not title), or a local variable name such as arg1 for a template transform. An input the node does not read, or an environment variable, is rejected with the list of inputs it reads. A start node takes its own variables and is not checked.
 	Inputs *map[string]any `json:"inputs,omitempty"`
 }
 
@@ -4632,26 +4613,6 @@ type ParagraphInputConfig struct {
 // ParagraphInputConfigType defines model for ParagraphInputConfig.Type.
 type ParagraphInputConfigType string
 
-// PermittedExternalAppsListQuery Strict (extra='forbid').
-type PermittedExternalAppsListQuery struct {
-	Limit *int              `json:"limit,omitempty"`
-	Mode  *SupportedAppType `json:"mode,omitempty"`
-	Name  *string           `json:"name,omitempty"`
-	Page  *int              `json:"page,omitempty"`
-}
-
-// PermittedExternalAppsListResponse defines model for PermittedExternalAppsListResponse.
-type PermittedExternalAppsListResponse struct {
-	Data    []AppListRow `json:"data"`
-	HasMore bool         `json:"has_more"`
-
-	// Hints Next steps the caller can take
-	Hints *[]Hint `json:"hints,omitempty"`
-	Limit int     `json:"limit"`
-	Page  int     `json:"page"`
-	Total int     `json:"total"`
-}
-
 // PluginCategory defines model for PluginCategory.
 type PluginCategory string
 
@@ -4735,8 +4696,23 @@ type PluginParameterOption struct {
 	// Label Model class for i18n object.
 	Label I18nObject `json:"label"`
 
+	// ShowOn If non-empty, this option is visible only when sibling values match every condition
+	ShowOn *[]PluginParameterShowOnCondition `json:"show_on,omitempty"`
+
 	// Value The value of the option
 	Value string `json:"value"`
+}
+
+// PluginParameterShowOnCondition YAML “show_on“ entry: AND-joined sibling parameter visibility.
+//
+// The field (or select option) is shown only when every listed sibling's
+// configured value equals the given string literal.
+type PluginParameterShowOnCondition struct {
+	// Value Expected value as a string (YAML literal)
+	Value string `json:"value"`
+
+	// Variable Sibling parameter name to read for comparison
+	Variable string `json:"variable"`
 }
 
 // PluginParameterTemplate defines model for PluginParameterTemplate.
@@ -5174,17 +5150,7 @@ type StringSource struct {
 // SubjectType defines model for SubjectType.
 type SubjectType string
 
-// SupportedAppType App types the “app“ usage face (“get app“) lists and filters.
-//
-// A curated subset of :class:`AppMode`: the real, user-facing app categories.
-// Excludes runtime-only mode tags that are not standalone apps
-// (“rag-pipeline“ is a knowledge “Pipeline“; “channel“ is unused) and the
-// roster-owned “agent“ type (surfaced through the roster, not this list).
-//
-// Members reference “AppMode.*.value“ so the subset relationship is
-// type-checked: dropping a member from “AppMode“ breaks this at import.
-// This is the single source for the listable set — params, filters, and the
-// generated CLI whitelist all derive from it.
+// SupportedAppType App types you can list and filter by.
 type SupportedAppType string
 
 // TaskStopResponse 200 body for POST /apps/<id>/runs/<run_id>:stop and POST /apps/<id>/tasks/<task_id>:stop.
@@ -5309,11 +5275,14 @@ type ToolParameter struct {
 	Options *[]PluginParameterOption `json:"options,omitempty"`
 
 	// Placeholder The placeholder presented to the user
-	Placeholder *I18nObject              `json:"placeholder,omitempty"`
-	Precision   *int                     `json:"precision,omitempty"`
-	Required    *bool                    `json:"required,omitempty"`
-	Scope       *string                  `json:"scope,omitempty"`
-	Template    *PluginParameterTemplate `json:"template,omitempty"`
+	Placeholder *I18nObject `json:"placeholder,omitempty"`
+	Precision   *int        `json:"precision,omitempty"`
+	Required    *bool       `json:"required,omitempty"`
+	Scope       *string     `json:"scope,omitempty"`
+
+	// ShowOn If non-empty, this parameter is visible only when sibling values match every condition
+	ShowOn   *[]PluginParameterShowOnCondition `json:"show_on,omitempty"`
+	Template *PluginParameterTemplate          `json:"template,omitempty"`
 
 	// Type removes TOOLS_SELECTOR from PluginParameterType
 	Type ToolParameterType `json:"type"`
@@ -6038,17 +6007,7 @@ type GetAccountSessionsApiParams struct {
 type GetAppListApiParams struct {
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 
-	// Mode App types the ``app`` usage face (``get app``) lists and filters.
-	//
-	// A curated subset of :class:`AppMode`: the real, user-facing app categories.
-	// Excludes runtime-only mode tags that are not standalone apps
-	// (``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the
-	// roster-owned ``agent`` type (surfaced through the roster, not this list).
-	//
-	// Members reference ``AppMode.*.value`` so the subset relationship is
-	// type-checked: dropping a member from ``AppMode`` breaks this at import.
-	// This is the single source for the listable set — params, filters, and the
-	// generated CLI whitelist all derive from it.
+	// Mode Only list apps of this type
 	Mode *GetAppListApiParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
 
 	// Name Filter by a name substring; an app id returns that one app and ignores `mode`
@@ -6190,34 +6149,6 @@ type GetOAuthDeviceLookupApiParams struct {
 // PostOAuthDeviceTokenApi400JSONResponseBody defines the 400 response body for PostOAuthDeviceTokenApi for application/json ContentType.
 type PostOAuthDeviceTokenApi400JSONResponseBody struct {
 	union json.RawMessage
-}
-
-// GetPermittedExternalAppsListApiParams defines parameters for GetPermittedExternalAppsListApi.
-type GetPermittedExternalAppsListApiParams struct {
-	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
-
-	// Mode App types the ``app`` usage face (``get app``) lists and filters.
-	//
-	// A curated subset of :class:`AppMode`: the real, user-facing app categories.
-	// Excludes runtime-only mode tags that are not standalone apps
-	// (``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the
-	// roster-owned ``agent`` type (surfaced through the roster, not this list).
-	//
-	// Members reference ``AppMode.*.value`` so the subset relationship is
-	// type-checked: dropping a member from ``AppMode`` breaks this at import.
-	// This is the single source for the listable set — params, filters, and the
-	// generated CLI whitelist all derive from it.
-	Mode *GetPermittedExternalAppsListApiParamsMode `form:"mode,omitempty" json:"mode,omitempty"`
-	Name *string                                    `form:"name,omitempty" json:"name,omitempty"`
-	Page *int                                       `form:"page,omitempty" json:"page,omitempty"`
-}
-
-// GetPermittedExternalAppsListApiParamsMode defines parameters for GetPermittedExternalAppsListApi.
-type GetPermittedExternalAppsListApiParamsMode string
-
-// GetPermittedExternalAppDescribeApiParams defines parameters for GetPermittedExternalAppDescribeApi.
-type GetPermittedExternalAppDescribeApiParams struct {
-	Fields *string `form:"fields,omitempty" json:"fields,omitempty"`
 }
 
 // GetWorkspacesApiParams defines parameters for GetWorkspacesApi.
@@ -9366,8 +9297,9 @@ type ClientInterface interface {
 
 	// DeleteAppDescribeApi Delete the app
 	//
-	// Answers 404 when the app does not exist in the workspace and 403 when the
-	// caller is not allowed to delete it.
+	// Answers 404 when the app does not exist in the workspace, 403 when the
+	// caller is not allowed to delete it, and 409 while it is deployed to an
+	// environment (Enterprise).
 	//
 	// Corresponds with DELETE /apps/{app_id} (the `DeleteAppDescribeApi` operationId).
 	DeleteAppDescribeApi(ctx context.Context, appId string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9832,10 +9764,14 @@ type ClientInterface interface {
 	// before any login check); a body above the cap sent without a ``Content-Length`` (chunked) is
 	// cut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is
 	// read, when an ``Origin`` header is present and is neither this server's own nor in
-	// ``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). ``initialize`` and ``tools/list``
-	// answer as any request on this surface does, with its error body and headers: 401 for a missing
-	// or invalid bearer, 429 with Retry-After above the per-token limit, 403 for a broken licence, 503
-	// when bearer login is off. ``ping``, notifications, ``dify_find`` and ``dify_skill`` have no login check.
+	// ``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). A missing or invalid bearer, on
+	// ``initialize``, ``tools/list`` or the op a ``tools/call`` runs, answers 401 with a challenge
+	// that points to this server's sign-in. A sign-in that lacks the access the op of a ``tools/call`` needs
+	// answers the op's 403 with its challenge, so the client can sign in again for that access; an op's other
+	// 403 is a tool error. Otherwise ``initialize`` and ``tools/list`` answer as any
+	// request on this surface does, with its error body and headers: 429 with Retry-After above the
+	// per-token limit, 403 for a broken licence, 503 when bearer login is off. ``ping``, notifications,
+	// ``dify_find`` and ``dify_skill`` have no login check.
 	//
 	// Corresponds with POST /mcp (the `PostOpenApiMcpApi` operationId).
 	PostOpenApiMcpApi(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -9880,12 +9816,6 @@ type ClientInterface interface {
 	// PostOAuthDeviceTokenApi performs a POST /oauth/device/token (the `PostOAuthDeviceTokenApi` operationId) request.
 	// Takes a body of the `application/json` content type.
 	PostOAuthDeviceTokenApi(ctx context.Context, body PostOAuthDeviceTokenApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetPermittedExternalAppsListApi performs a GET /permitted-external-apps (the `GetPermittedExternalAppsListApi` operationId) request.
-	GetPermittedExternalAppsListApi(ctx context.Context, params *GetPermittedExternalAppsListApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
-
-	// GetPermittedExternalAppDescribeApi performs a GET /permitted-external-apps/{app_id} (the `GetPermittedExternalAppDescribeApi` operationId) request.
-	GetPermittedExternalAppDescribeApi(ctx context.Context, appId string, params *GetPermittedExternalAppDescribeApiParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PostUploadPrepareApiWithBody Precondition: an admitted caller
 	//
@@ -10194,14 +10124,14 @@ type ClientInterface interface {
 
 	// CatKnowledgeFs Read Agent Knowledge Base entry content (cat)
 	//
-	// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:cat (the `CatKnowledgeFs` operationId).
 	CatKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *CatKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// DiffKnowledgeFsWithBody Compare two Agent Knowledge Base entries (diff)
 	//
-	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -10210,7 +10140,7 @@ type ClientInterface interface {
 
 	// DiffKnowledgeFs Compare two Agent Knowledge Base entries (diff)
 	//
-	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10219,35 +10149,35 @@ type ClientInterface interface {
 
 	// FindKnowledgeFs Find Agent Knowledge Base entries (find)
 	//
-	// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:find (the `FindKnowledgeFs` operationId).
 	FindKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *FindKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GrepKnowledgeFs Search Agent Knowledge Base content (grep)
 	//
-	// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:grep (the `GrepKnowledgeFs` operationId).
 	GrepKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *GrepKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// LsKnowledgeFs List an Agent Knowledge Base directory (ls)
 	//
-	// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:ls (the `LsKnowledgeFs` operationId).
 	LsKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *LsKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// StatKnowledgeFs Inspect an Agent Knowledge Base entry (stat)
 	//
-	// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:stat (the `StatKnowledgeFs` operationId).
 	StatKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *StatKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// TreeKnowledgeFs Traverse an Agent Knowledge Base directory (tree)
 	//
-	// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:tree (the `TreeKnowledgeFs` operationId).
 	TreeKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *TreeKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10303,8 +10233,11 @@ type ClientInterface interface {
 	//
 	// The request's URL is validated against the server before anything is
 	// stored; the provider keeps its existing identity-forwarding mode.
+	// A header sent back masked keeps its saved value, unless the URL
+	// changes: then every header must be entered again.
 	// Answers 404 when `provider_id` names no provider and 400 for an
-	// invalid URL or conflicting name, identifier, or server URL.
+	// invalid URL, a masked header sent with a new URL, or a conflicting
+	// name, identifier, or server URL.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -10315,8 +10248,11 @@ type ClientInterface interface {
 	//
 	// The request's URL is validated against the server before anything is
 	// stored; the provider keeps its existing identity-forwarding mode.
+	// A header sent back masked keeps its saved value, unless the URL
+	// changes: then every header must be entered again.
 	// Answers 404 when `provider_id` names no provider and 400 for an
-	// invalid URL or conflicting name, identifier, or server URL.
+	// invalid URL, a masked header sent with a new URL, or a conflicting
+	// name, identifier, or server URL.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -10795,8 +10731,9 @@ func (c *Client) GetAppListApi(ctx context.Context, params *GetAppListApiParams,
 
 // DeleteAppDescribeApi Delete the app
 //
-// Answers 404 when the app does not exist in the workspace and 403 when the
-// caller is not allowed to delete it.
+// Answers 404 when the app does not exist in the workspace, 403 when the
+// caller is not allowed to delete it, and 409 while it is deployed to an
+// environment (Enterprise).
 //
 // Corresponds with DELETE /apps/{app_id} (the `DeleteAppDescribeApi` operationId).
 func (c *Client) DeleteAppDescribeApi(ctx context.Context, appId string, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12201,10 +12138,14 @@ func (c *Client) PostAppPublishApi(ctx context.Context, appId string, body PostA
 // before any login check); a body above the cap sent without a “Content-Length“ (chunked) is
 // cut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is
 // read, when an “Origin“ header is present and is neither this server's own nor in
-// “OPENAPI_CORS_ALLOW_ORIGINS“ (no “Origin“: unchanged). “initialize“ and “tools/list“
-// answer as any request on this surface does, with its error body and headers: 401 for a missing
-// or invalid bearer, 429 with Retry-After above the per-token limit, 403 for a broken licence, 503
-// when bearer login is off. “ping“, notifications, “dify_find“ and “dify_skill“ have no login check.
+// “OPENAPI_CORS_ALLOW_ORIGINS“ (no “Origin“: unchanged). A missing or invalid bearer, on
+// “initialize“, “tools/list“ or the op a “tools/call“ runs, answers 401 with a challenge
+// that points to this server's sign-in. A sign-in that lacks the access the op of a “tools/call“ needs
+// answers the op's 403 with its challenge, so the client can sign in again for that access; an op's other
+// 403 is a tool error. Otherwise “initialize“ and “tools/list“ answer as any
+// request on this surface does, with its error body and headers: 429 with Retry-After above the
+// per-token limit, 403 for a broken licence, 503 when bearer login is off. “ping“, notifications,
+// “dify_find“ and “dify_skill“ have no login check.
 //
 // Corresponds with POST /mcp (the `PostOpenApiMcpApi` operationId).
 func (c *Client) PostOpenApiMcpApi(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -12360,32 +12301,6 @@ func (c *Client) PostOAuthDeviceTokenApiWithBody(ctx context.Context, contentTyp
 // Takes a body of the `application/json` content type.
 func (c *Client) PostOAuthDeviceTokenApi(ctx context.Context, body PostOAuthDeviceTokenApiJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewPostOAuthDeviceTokenApiRequest(c.Server, body)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetPermittedExternalAppsListApi performs a GET /permitted-external-apps (the `GetPermittedExternalAppsListApi` operationId) request.
-func (c *Client) GetPermittedExternalAppsListApi(ctx context.Context, params *GetPermittedExternalAppsListApiParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPermittedExternalAppsListApiRequest(c.Server, params)
-	if err != nil {
-		return nil, err
-	}
-	req = req.WithContext(ctx)
-	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
-		return nil, err
-	}
-	return c.Client.Do(req)
-}
-
-// GetPermittedExternalAppDescribeApi performs a GET /permitted-external-apps/{app_id} (the `GetPermittedExternalAppDescribeApi` operationId) request.
-func (c *Client) GetPermittedExternalAppDescribeApi(ctx context.Context, appId string, params *GetPermittedExternalAppDescribeApiParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewGetPermittedExternalAppDescribeApiRequest(c.Server, appId, params)
 	if err != nil {
 		return nil, err
 	}
@@ -13113,7 +13028,7 @@ func (c *Client) GetKnowledgeBasesApi(ctx context.Context, workspaceId string, p
 
 // CatKnowledgeFs Read Agent Knowledge Base entry content (cat)
 //
-// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:cat (the `CatKnowledgeFs` operationId).
 func (c *Client) CatKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *CatKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13130,7 +13045,7 @@ func (c *Client) CatKnowledgeFs(ctx context.Context, workspaceId string, knowled
 
 // DiffKnowledgeFsWithBody Compare two Agent Knowledge Base entries (diff)
 //
-// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13149,7 +13064,7 @@ func (c *Client) DiffKnowledgeFsWithBody(ctx context.Context, workspaceId string
 
 // DiffKnowledgeFs Compare two Agent Knowledge Base entries (diff)
 //
-// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -13168,7 +13083,7 @@ func (c *Client) DiffKnowledgeFs(ctx context.Context, workspaceId string, knowle
 
 // FindKnowledgeFs Find Agent Knowledge Base entries (find)
 //
-// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:find (the `FindKnowledgeFs` operationId).
 func (c *Client) FindKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *FindKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13185,7 +13100,7 @@ func (c *Client) FindKnowledgeFs(ctx context.Context, workspaceId string, knowle
 
 // GrepKnowledgeFs Search Agent Knowledge Base content (grep)
 //
-// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:grep (the `GrepKnowledgeFs` operationId).
 func (c *Client) GrepKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *GrepKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13202,7 +13117,7 @@ func (c *Client) GrepKnowledgeFs(ctx context.Context, workspaceId string, knowle
 
 // LsKnowledgeFs List an Agent Knowledge Base directory (ls)
 //
-// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:ls (the `LsKnowledgeFs` operationId).
 func (c *Client) LsKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *LsKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13219,7 +13134,7 @@ func (c *Client) LsKnowledgeFs(ctx context.Context, workspaceId string, knowledg
 
 // StatKnowledgeFs Inspect an Agent Knowledge Base entry (stat)
 //
-// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:stat (the `StatKnowledgeFs` operationId).
 func (c *Client) StatKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *StatKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13236,7 +13151,7 @@ func (c *Client) StatKnowledgeFs(ctx context.Context, workspaceId string, knowle
 
 // TreeKnowledgeFs Traverse an Agent Knowledge Base directory (tree)
 //
-// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Corresponds with GET /workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:tree (the `TreeKnowledgeFs` operationId).
 func (c *Client) TreeKnowledgeFs(ctx context.Context, workspaceId string, knowledgeSpaceId string, params *TreeKnowledgeFsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -13352,8 +13267,11 @@ func (c *Client) GetMcpProviderApi(ctx context.Context, workspaceId string, prov
 //
 // The request's URL is validated against the server before anything is
 // stored; the provider keeps its existing identity-forwarding mode.
+// A header sent back masked keeps its saved value, unless the URL
+// changes: then every header must be entered again.
 // Answers 404 when `provider_id` names no provider and 400 for an
-// invalid URL or conflicting name, identifier, or server URL.
+// invalid URL, a masked header sent with a new URL, or a conflicting
+// name, identifier, or server URL.
 //
 // Takes any type of body and a specified content type.
 //
@@ -13374,8 +13292,11 @@ func (c *Client) PutMcpProviderApiWithBody(ctx context.Context, workspaceId stri
 //
 // The request's URL is validated against the server before anything is
 // stored; the provider keeps its existing identity-forwarding mode.
+// A header sent back masked keeps its saved value, unless the URL
+// changes: then every header must be entered again.
 // Answers 404 when `provider_id` names no provider and 400 for an
-// invalid URL or conflicting name, identifier, or server URL.
+// invalid URL, a masked header sent with a new URL, or a conflicting
+// name, identifier, or server URL.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -18001,157 +17922,6 @@ func NewPostOAuthDeviceTokenApiRequestWithBody(server string, contentType string
 	}
 
 	req.Header.Add("Content-Type", contentType)
-
-	return req, nil
-}
-
-// NewGetPermittedExternalAppsListApiRequest constructs an http.Request for the GetPermittedExternalAppsListApi method
-func NewGetPermittedExternalAppsListApiRequest(server string, params *GetPermittedExternalAppsListApiParams) (*http.Request, error) {
-	var err error
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/permitted-external-apps"
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Limit != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "limit", *params.Limit, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Mode != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "mode", *params.Mode, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Name != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "name", *params.Name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if params.Page != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "page", *params.Page, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "integer", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-
-	return req, nil
-}
-
-// NewGetPermittedExternalAppDescribeApiRequest constructs an http.Request for the GetPermittedExternalAppDescribeApi method
-func NewGetPermittedExternalAppDescribeApiRequest(server string, appId string, params *GetPermittedExternalAppDescribeApiParams) (*http.Request, error) {
-	var err error
-
-	var pathParam0 string
-
-	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "app_id", appId, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
-	if err != nil {
-		return nil, err
-	}
-
-	serverURL, err := url.Parse(server)
-	if err != nil {
-		return nil, err
-	}
-
-	operationPath := "/permitted-external-apps/" + pathParam0
-	if operationPath[0] == '/' {
-		operationPath = "." + operationPath
-	}
-
-	queryURL, err := serverURL.Parse(operationPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if params != nil {
-		// queryValues collects non-styled parameters (passthrough, JSON)
-		// that are safe to round-trip through url.Values.Encode().
-		queryValues := queryURL.Query()
-		// rawQueryFragments collects pre-encoded query fragments from
-		// styled parameters, preserving literal commas as delimiters
-		// per the OpenAPI spec (e.g. "color=blue,black,brown").
-		var rawQueryFragments []string
-
-		if params.Fields != nil {
-
-			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "fields", *params.Fields, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
-				return nil, err
-			} else {
-				for _, qp := range strings.Split(queryFrag, "&") {
-					rawQueryFragments = append(rawQueryFragments, qp)
-				}
-			}
-
-		}
-
-		if encoded := queryValues.Encode(); encoded != "" {
-			rawQueryFragments = append(rawQueryFragments, encoded)
-		}
-		queryURL.RawQuery = strings.Join(rawQueryFragments, "&")
-	}
-
-	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
-	if err != nil {
-		return nil, err
-	}
 
 	return req, nil
 }
@@ -23377,8 +23147,9 @@ type ClientWithResponsesInterface interface {
 
 	// DeleteAppDescribeApiWithResponse Delete the app
 	//
-	// Answers 404 when the app does not exist in the workspace and 403 when the
-	// caller is not allowed to delete it.
+	// Answers 404 when the app does not exist in the workspace, 403 when the
+	// caller is not allowed to delete it, and 409 while it is deployed to an
+	// environment (Enterprise).
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -23965,10 +23736,14 @@ type ClientWithResponsesInterface interface {
 	// before any login check); a body above the cap sent without a ``Content-Length`` (chunked) is
 	// cut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is
 	// read, when an ``Origin`` header is present and is neither this server's own nor in
-	// ``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). ``initialize`` and ``tools/list``
-	// answer as any request on this surface does, with its error body and headers: 401 for a missing
-	// or invalid bearer, 429 with Retry-After above the per-token limit, 403 for a broken licence, 503
-	// when bearer login is off. ``ping``, notifications, ``dify_find`` and ``dify_skill`` have no login check.
+	// ``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). A missing or invalid bearer, on
+	// ``initialize``, ``tools/list`` or the op a ``tools/call`` runs, answers 401 with a challenge
+	// that points to this server's sign-in. A sign-in that lacks the access the op of a ``tools/call`` needs
+	// answers the op's 403 with its challenge, so the client can sign in again for that access; an op's other
+	// 403 is a tool error. Otherwise ``initialize`` and ``tools/list`` answer as any
+	// request on this surface does, with its error body and headers: 429 with Retry-After above the
+	// per-token limit, 403 for a broken licence, 503 when bearer login is off. ``ping``, notifications,
+	// ``dify_find`` and ``dify_skill`` have no login check.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24029,16 +23804,6 @@ type ClientWithResponsesInterface interface {
 	// PostOAuthDeviceTokenApiWithResponse performs a POST /oauth/device/token (the `PostOAuthDeviceTokenApi` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	PostOAuthDeviceTokenApiWithResponse(ctx context.Context, body PostOAuthDeviceTokenApiJSONRequestBody, reqEditors ...RequestEditorFn) (*PostOAuthDeviceTokenApiResponse, error)
-
-	// GetPermittedExternalAppsListApiWithResponse performs a GET /permitted-external-apps (the `GetPermittedExternalAppsListApi` operationId) request.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	GetPermittedExternalAppsListApiWithResponse(ctx context.Context, params *GetPermittedExternalAppsListApiParams, reqEditors ...RequestEditorFn) (*GetPermittedExternalAppsListApiResponse, error)
-
-	// GetPermittedExternalAppDescribeApiWithResponse performs a GET /permitted-external-apps/{app_id} (the `GetPermittedExternalAppDescribeApi` operationId) request.
-	//
-	// Returns a wrapper object for the known response body format(s).
-	GetPermittedExternalAppDescribeApiWithResponse(ctx context.Context, appId string, params *GetPermittedExternalAppDescribeApiParams, reqEditors ...RequestEditorFn) (*GetPermittedExternalAppDescribeApiResponse, error)
 
 	// PostUploadPrepareApiWithBodyWithResponse Precondition: an admitted caller
 	//
@@ -24389,7 +24154,7 @@ type ClientWithResponsesInterface interface {
 
 	// CatKnowledgeFsWithResponse Read Agent Knowledge Base entry content (cat)
 	//
-	// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24398,7 +24163,7 @@ type ClientWithResponsesInterface interface {
 
 	// DiffKnowledgeFsWithBodyWithResponse Compare two Agent Knowledge Base entries (diff)
 	//
-	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24407,7 +24172,7 @@ type ClientWithResponsesInterface interface {
 
 	// DiffKnowledgeFsWithResponse Compare two Agent Knowledge Base entries (diff)
 	//
-	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24416,7 +24181,7 @@ type ClientWithResponsesInterface interface {
 
 	// FindKnowledgeFsWithResponse Find Agent Knowledge Base entries (find)
 	//
-	// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24425,7 +24190,7 @@ type ClientWithResponsesInterface interface {
 
 	// GrepKnowledgeFsWithResponse Search Agent Knowledge Base content (grep)
 	//
-	// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24434,7 +24199,7 @@ type ClientWithResponsesInterface interface {
 
 	// LsKnowledgeFsWithResponse List an Agent Knowledge Base directory (ls)
 	//
-	// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24443,7 +24208,7 @@ type ClientWithResponsesInterface interface {
 
 	// StatKnowledgeFsWithResponse Inspect an Agent Knowledge Base entry (stat)
 	//
-	// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24452,7 +24217,7 @@ type ClientWithResponsesInterface interface {
 
 	// TreeKnowledgeFsWithResponse Traverse an Agent Knowledge Base directory (tree)
 	//
-	// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+	// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -24516,8 +24281,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// The request's URL is validated against the server before anything is
 	// stored; the provider keeps its existing identity-forwarding mode.
+	// A header sent back masked keeps its saved value, unless the URL
+	// changes: then every header must be entered again.
 	// Answers 404 when `provider_id` names no provider and 400 for an
-	// invalid URL or conflicting name, identifier, or server URL.
+	// invalid URL, a masked header sent with a new URL, or a conflicting
+	// name, identifier, or server URL.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -24528,8 +24296,11 @@ type ClientWithResponsesInterface interface {
 	//
 	// The request's URL is validated against the server before anything is
 	// stored; the provider keeps its existing identity-forwarding mode.
+	// A header sent back masked keeps its saved value, unless the URL
+	// changes: then every header must be entered again.
 	// Answers 404 when `provider_id` names no provider and 400 for an
-	// invalid URL or conflicting name, identifier, or server URL.
+	// invalid URL, a masked header sent with a new URL, or a conflicting
+	// name, identifier, or server URL.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -29317,116 +29088,6 @@ func (r PostOAuthDeviceTokenApiResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r PostOAuthDeviceTokenApiResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type GetPermittedExternalAppsListApiResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *PermittedExternalAppsListResponse
-	// JSON422 the response for an HTTP 422 `application/json` response
-	JSON422 *ErrorBody
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *ErrorBody
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetPermittedExternalAppsListApiResponse) GetJSON200() *PermittedExternalAppsListResponse {
-	return r.JSON200
-}
-
-// GetJSON422 returns the response for an HTTP 422 `application/json` response
-func (r GetPermittedExternalAppsListApiResponse) GetJSON422() *ErrorBody {
-	return r.JSON422
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r GetPermittedExternalAppsListApiResponse) GetJSONDefault() *ErrorBody {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetPermittedExternalAppsListApiResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetPermittedExternalAppsListApiResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetPermittedExternalAppsListApiResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetPermittedExternalAppsListApiResponse) ContentType() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Header.Get("Content-Type")
-	}
-	return ""
-}
-
-type GetPermittedExternalAppDescribeApiResponse struct {
-	Body         []byte
-	HTTPResponse *http.Response
-	// JSON200 the response for an HTTP 200 `application/json` response
-	JSON200 *AppDescribeResponse
-	// JSON422 the response for an HTTP 422 `application/json` response
-	JSON422 *ErrorBody
-	// JSONDefault the response for an HTTP default `application/json` response
-	JSONDefault *ErrorBody
-}
-
-// GetJSON200 returns the response for an HTTP 200 `application/json` response
-func (r GetPermittedExternalAppDescribeApiResponse) GetJSON200() *AppDescribeResponse {
-	return r.JSON200
-}
-
-// GetJSON422 returns the response for an HTTP 422 `application/json` response
-func (r GetPermittedExternalAppDescribeApiResponse) GetJSON422() *ErrorBody {
-	return r.JSON422
-}
-
-// GetJSONDefault returns the response for an HTTP default `application/json` response
-func (r GetPermittedExternalAppDescribeApiResponse) GetJSONDefault() *ErrorBody {
-	return r.JSONDefault
-}
-
-// GetBody returns the raw response body bytes
-func (r GetPermittedExternalAppDescribeApiResponse) GetBody() []byte {
-	return r.Body
-}
-
-// Status returns HTTPResponse.Status
-func (r GetPermittedExternalAppDescribeApiResponse) Status() string {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.Status
-	}
-	return http.StatusText(0)
-}
-
-// StatusCode returns HTTPResponse.StatusCode
-func (r GetPermittedExternalAppDescribeApiResponse) StatusCode() int {
-	if r.HTTPResponse != nil {
-		return r.HTTPResponse.StatusCode
-	}
-	return 0
-}
-
-// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r GetPermittedExternalAppDescribeApiResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -34464,8 +34125,9 @@ func (c *ClientWithResponses) GetAppListApiWithResponse(ctx context.Context, par
 
 // DeleteAppDescribeApiWithResponse Delete the app
 //
-// Answers 404 when the app does not exist in the workspace and 403 when the
-// caller is not allowed to delete it.
+// Answers 404 when the app does not exist in the workspace, 403 when the
+// caller is not allowed to delete it, and 409 while it is deployed to an
+// environment (Enterprise).
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35616,10 +35278,14 @@ func (c *ClientWithResponses) PostAppPublishApiWithResponse(ctx context.Context,
 // before any login check); a body above the cap sent without a “Content-Length“ (chunked) is
 // cut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is
 // read, when an “Origin“ header is present and is neither this server's own nor in
-// “OPENAPI_CORS_ALLOW_ORIGINS“ (no “Origin“: unchanged). “initialize“ and “tools/list“
-// answer as any request on this surface does, with its error body and headers: 401 for a missing
-// or invalid bearer, 429 with Retry-After above the per-token limit, 403 for a broken licence, 503
-// when bearer login is off. “ping“, notifications, “dify_find“ and “dify_skill“ have no login check.
+// “OPENAPI_CORS_ALLOW_ORIGINS“ (no “Origin“: unchanged). A missing or invalid bearer, on
+// “initialize“, “tools/list“ or the op a “tools/call“ runs, answers 401 with a challenge
+// that points to this server's sign-in. A sign-in that lacks the access the op of a “tools/call“ needs
+// answers the op's 403 with its challenge, so the client can sign in again for that access; an op's other
+// 403 is a tool error. Otherwise “initialize“ and “tools/list“ answer as any
+// request on this surface does, with its error body and headers: 429 with Retry-After above the
+// per-token limit, 403 for a broken licence, 503 when bearer login is off. “ping“, notifications,
+// “dify_find“ and “dify_skill“ have no login check.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -35751,28 +35417,6 @@ func (c *ClientWithResponses) PostOAuthDeviceTokenApiWithResponse(ctx context.Co
 		return nil, err
 	}
 	return ParsePostOAuthDeviceTokenApiResponse(rsp)
-}
-
-// GetPermittedExternalAppsListApiWithResponse performs a GET /permitted-external-apps (the `GetPermittedExternalAppsListApi` operationId) request.
-//
-// Returns a wrapper object for the known response body format(s).
-func (c *ClientWithResponses) GetPermittedExternalAppsListApiWithResponse(ctx context.Context, params *GetPermittedExternalAppsListApiParams, reqEditors ...RequestEditorFn) (*GetPermittedExternalAppsListApiResponse, error) {
-	rsp, err := c.GetPermittedExternalAppsListApi(ctx, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPermittedExternalAppsListApiResponse(rsp)
-}
-
-// GetPermittedExternalAppDescribeApiWithResponse performs a GET /permitted-external-apps/{app_id} (the `GetPermittedExternalAppDescribeApi` operationId) request.
-//
-// Returns a wrapper object for the known response body format(s).
-func (c *ClientWithResponses) GetPermittedExternalAppDescribeApiWithResponse(ctx context.Context, appId string, params *GetPermittedExternalAppDescribeApiParams, reqEditors ...RequestEditorFn) (*GetPermittedExternalAppDescribeApiResponse, error) {
-	rsp, err := c.GetPermittedExternalAppDescribeApi(ctx, appId, params, reqEditors...)
-	if err != nil {
-		return nil, err
-	}
-	return ParseGetPermittedExternalAppDescribeApiResponse(rsp)
 }
 
 // PostUploadPrepareApiWithBodyWithResponse Precondition: an admitted caller
@@ -36370,7 +36014,7 @@ func (c *ClientWithResponses) GetKnowledgeBasesApiWithResponse(ctx context.Conte
 
 // CatKnowledgeFsWithResponse Read Agent Knowledge Base entry content (cat)
 //
-// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36385,7 +36029,7 @@ func (c *ClientWithResponses) CatKnowledgeFsWithResponse(ctx context.Context, wo
 
 // DiffKnowledgeFsWithBodyWithResponse Compare two Agent Knowledge Base entries (diff)
 //
-// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36400,7 +36044,7 @@ func (c *ClientWithResponses) DiffKnowledgeFsWithBodyWithResponse(ctx context.Co
 
 // DiffKnowledgeFsWithResponse Compare two Agent Knowledge Base entries (diff)
 //
-// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36415,7 +36059,7 @@ func (c *ClientWithResponses) DiffKnowledgeFsWithResponse(ctx context.Context, w
 
 // FindKnowledgeFsWithResponse Find Agent Knowledge Base entries (find)
 //
-// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36430,7 +36074,7 @@ func (c *ClientWithResponses) FindKnowledgeFsWithResponse(ctx context.Context, w
 
 // GrepKnowledgeFsWithResponse Search Agent Knowledge Base content (grep)
 //
-// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36445,7 +36089,7 @@ func (c *ClientWithResponses) GrepKnowledgeFsWithResponse(ctx context.Context, w
 
 // LsKnowledgeFsWithResponse List an Agent Knowledge Base directory (ls)
 //
-// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36460,7 +36104,7 @@ func (c *ClientWithResponses) LsKnowledgeFsWithResponse(ctx context.Context, wor
 
 // StatKnowledgeFsWithResponse Inspect an Agent Knowledge Base entry (stat)
 //
-// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36475,7 +36119,7 @@ func (c *ClientWithResponses) StatKnowledgeFsWithResponse(ctx context.Context, w
 
 // TreeKnowledgeFsWithResponse Traverse an Agent Knowledge Base directory (tree)
 //
-// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.
+// Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36575,8 +36219,11 @@ func (c *ClientWithResponses) GetMcpProviderApiWithResponse(ctx context.Context,
 //
 // The request's URL is validated against the server before anything is
 // stored; the provider keeps its existing identity-forwarding mode.
+// A header sent back masked keeps its saved value, unless the URL
+// changes: then every header must be entered again.
 // Answers 404 when `provider_id` names no provider and 400 for an
-// invalid URL or conflicting name, identifier, or server URL.
+// invalid URL, a masked header sent with a new URL, or a conflicting
+// name, identifier, or server URL.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -36593,8 +36240,11 @@ func (c *ClientWithResponses) PutMcpProviderApiWithBodyWithResponse(ctx context.
 //
 // The request's URL is validated against the server before anything is
 // stored; the provider keeps its existing identity-forwarding mode.
+// A header sent back masked keeps its saved value, unless the URL
+// changes: then every header must be entered again.
 // Answers 404 when `provider_id` names no provider and 400 for an
-// invalid URL or conflicting name, identifier, or server URL.
+// invalid URL, a masked header sent with a new URL, or a conflicting
+// name, identifier, or server URL.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -40525,86 +40175,6 @@ func ParsePostOAuthDeviceTokenApiResponse(rsp *http.Response) (*PostOAuthDeviceT
 			return nil, err
 		}
 		response.JSON400 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest ErrorBody
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPermittedExternalAppsListApiResponse parses an HTTP response from a GetPermittedExternalAppsListApiWithResponse call
-func ParseGetPermittedExternalAppsListApiResponse(rsp *http.Response) (*GetPermittedExternalAppsListApiResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPermittedExternalAppsListApiResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest PermittedExternalAppsListResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
-		var dest ErrorBody
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON422 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
-		var dest ErrorBody
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSONDefault = &dest
-
-	}
-
-	return response, nil
-}
-
-// ParseGetPermittedExternalAppDescribeApiResponse parses an HTTP response from a GetPermittedExternalAppDescribeApiWithResponse call
-func ParseGetPermittedExternalAppDescribeApiResponse(rsp *http.Response) (*GetPermittedExternalAppDescribeApiResponse, error) {
-	bodyBytes, err := io.ReadAll(rsp.Body)
-	defer func() { _ = rsp.Body.Close() }()
-	if err != nil {
-		return nil, err
-	}
-
-	response := &GetPermittedExternalAppDescribeApiResponse{
-		Body:         bodyBytes,
-		HTTPResponse: rsp,
-	}
-
-	switch {
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
-		var dest AppDescribeResponse
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON200 = &dest
-
-	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
-		var dest ErrorBody
-		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
-			return nil, err
-		}
-		response.JSON422 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest ErrorBody
