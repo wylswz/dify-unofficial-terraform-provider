@@ -6,6 +6,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Resource: `dify_app_webapp` for managing app WebApp (Site) settings (enablement, branding, language, and chat/workflow UI options)
+- Data sources: `dify_workspaces` (list accessible workspaces) and `dify_marketplace_plugins` (search marketplace plugins and resolve versioned identifiers for `dify_plugin_install`)
+
 ## [0.1.0] - 2026-12-25
 
 ### Changed
