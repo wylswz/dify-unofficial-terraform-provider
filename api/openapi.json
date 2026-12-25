@@ -147,13 +147,13 @@
           },
           "inputs": {
             "additionalProperties": true,
-            "description": "Overrides for what the last draft run saved, keyed by variable reference such as #llm.text#",
+            "description": "Overrides for what the last draft run saved. Keys are the node's own inputs and depend on its type: a reference to another node's output such as #<node_id>.text# (node id, not title), or a local variable name such as arg1 for a template transform. An input the node does not read, or an environment variable, is rejected with the list of inputs it reads. A start node takes its own variables and is not checked.",
             "title": "Inputs",
             "type": "object"
           },
           "query": {
             "default": "",
-            "description": "The user message the node sees as sys.query",
+            "description": "The user message the node sees as sys.query.",
             "title": "Query",
             "type": "string"
           }
@@ -2049,7 +2049,8 @@
                 "type": "null"
               }
             ],
-            "default": null
+            "default": null,
+            "description": "Only list apps of this type"
           },
           "name": {
             "anyOf": [
@@ -4944,7 +4945,7 @@
         "type": "object"
       },
       "DslImportWarning": {
-        "description": "Portable DSL reference that could not be restored in the target workspace.",
+        "description": "Something an import could not carry over as written, such as a reference missing in the target workspace.",
         "properties": {
           "code": {
             "title": "Code",
@@ -5106,7 +5107,7 @@
         "type": "object"
       },
       "EnvVariableValueType": {
-        "description": "Value types the draft environment-variable ``set`` op accepts.\n\nA curated subset of ``SegmentType``: what the console's environment-variable editor\nallows (``ENVIRONMENT_VARIABLE_SUPPORTED_TYPES`` in controllers/console/app/workflow.py).\nMembers reference ``SegmentType.*.value`` so the subset relationship is type-checked.",
+        "description": "Value types a draft environment variable can hold.",
         "enum": [
           "number",
           "secret",
@@ -8013,8 +8014,16 @@
             "type": "string"
           },
           "invite_url": {
-            "title": "Invite Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the account joined at once and needs no link",
+            "title": "Invite Url"
           },
           "member_id": {
             "title": "Member Id",
@@ -8823,7 +8832,7 @@
           },
           "inputs": {
             "additionalProperties": true,
-            "description": "Overrides for what the last draft run saved, keyed by variable reference such as #llm.text#",
+            "description": "Overrides for what the last draft run saved. Keys are the node's own inputs and depend on its type: a reference to another node's output such as #<node_id>.text# (node id, not title), or a local variable name such as arg1 for a template transform. An input the node does not read, or an environment variable, is rejected with the list of inputs it reads. A start node takes its own variables and is not checked.",
             "title": "Inputs",
             "type": "object"
           }
@@ -8897,8 +8906,12 @@
       },
       "OpenApiErrorCode": {
         "enum": [
+          "agent_access_disabled",
           "agent_not_published",
+          "app_deploy_unavailable",
+          "app_in_use",
           "app_mode_mismatch",
+          "app_not_published",
           "app_unavailable",
           "bad_gateway",
           "bad_request",
@@ -8926,6 +8939,7 @@
           "invalid_param",
           "job_not_found",
           "job_not_supported",
+          "knowledge_base_agent_access_blocked",
           "knowledge_fs_access_denied",
           "knowledge_fs_conflict",
           "knowledge_fs_invalid_request",
@@ -9131,95 +9145,6 @@
           "output_variable_name"
         ],
         "title": "ParagraphInputConfig",
-        "type": "object"
-      },
-      "PermittedExternalAppsListQuery": {
-        "additionalProperties": false,
-        "description": "Strict (extra='forbid').",
-        "properties": {
-          "limit": {
-            "default": 20,
-            "maximum": 100,
-            "minimum": 1,
-            "title": "Limit",
-            "type": "integer"
-          },
-          "mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/SupportedAppType"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Name"
-          },
-          "page": {
-            "default": 1,
-            "minimum": 1,
-            "title": "Page",
-            "type": "integer"
-          }
-        },
-        "title": "PermittedExternalAppsListQuery",
-        "type": "object"
-      },
-      "PermittedExternalAppsListResponse": {
-        "properties": {
-          "data": {
-            "items": {
-              "$ref": "#/components/schemas/AppListRow"
-            },
-            "title": "Data",
-            "type": "array"
-          },
-          "has_more": {
-            "title": "Has More",
-            "type": "boolean"
-          },
-          "hints": {
-            "description": "Next steps the caller can take",
-            "items": {
-              "$ref": "#/components/schemas/Hint"
-            },
-            "title": "Hints",
-            "type": "array"
-          },
-          "limit": {
-            "title": "Limit",
-            "type": "integer"
-          },
-          "page": {
-            "title": "Page",
-            "type": "integer"
-          },
-          "total": {
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "data",
-          "has_more",
-          "limit",
-          "page",
-          "total"
-        ],
-        "title": "PermittedExternalAppsListResponse",
         "type": "object"
       },
       "PluginCategory": {
@@ -9488,6 +9413,14 @@
             "$ref": "#/components/schemas/I18nObject",
             "description": "The label of the option"
           },
+          "show_on": {
+            "description": "If non-empty, this option is visible only when sibling values match every condition",
+            "items": {
+              "$ref": "#/components/schemas/PluginParameterShowOnCondition"
+            },
+            "title": "Show On",
+            "type": "array"
+          },
           "value": {
             "description": "The value of the option",
             "title": "Value",
@@ -9499,6 +9432,27 @@
           "value"
         ],
         "title": "PluginParameterOption",
+        "type": "object"
+      },
+      "PluginParameterShowOnCondition": {
+        "description": "YAML ``show_on`` entry: AND-joined sibling parameter visibility.\n\nThe field (or select option) is shown only when every listed sibling's\nconfigured value equals the given string literal.",
+        "properties": {
+          "value": {
+            "description": "Expected value as a string (YAML literal)",
+            "title": "Value",
+            "type": "string"
+          },
+          "variable": {
+            "description": "Sibling parameter name to read for comparison",
+            "title": "Variable",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value",
+          "variable"
+        ],
+        "title": "PluginParameterShowOnCondition",
         "type": "object"
       },
       "PluginParameterTemplate": {
@@ -10955,14 +10909,13 @@
         "enum": [
           "account",
           "external_sso",
-          "knowledge_agent",
           "resource_access"
         ],
         "title": "SubjectType",
         "type": "string"
       },
       "SupportedAppType": {
-        "description": "App types the ``app`` usage face (``get app``) lists and filters.\n\nA curated subset of :class:`AppMode`: the real, user-facing app categories.\nExcludes runtime-only mode tags that are not standalone apps\n(``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the\nroster-owned ``agent`` type (surfaced through the roster, not this list).\n\nMembers reference ``AppMode.*.value`` so the subset relationship is\ntype-checked: dropping a member from ``AppMode`` breaks this at import.\nThis is the single source for the listable set \u2014 params, filters, and the\ngenerated CLI whitelist all derive from it.",
+        "description": "App types you can list and filter by.",
         "enum": [
           "advanced-chat",
           "agent-chat",
@@ -11502,6 +11455,14 @@
             ],
             "default": null,
             "title": "Scope"
+          },
+          "show_on": {
+            "description": "If non-empty, this parameter is visible only when sibling values match every condition",
+            "items": {
+              "$ref": "#/components/schemas/PluginParameterShowOnCondition"
+            },
+            "title": "Show On",
+            "type": "array"
           },
           "template": {
             "anyOf": [
@@ -14802,12 +14763,12 @@
             }
           },
           {
-            "description": "App types the ``app`` usage face (``get app``) lists and filters.\n\nA curated subset of :class:`AppMode`: the real, user-facing app categories.\nExcludes runtime-only mode tags that are not standalone apps\n(``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the\nroster-owned ``agent`` type (surfaced through the roster, not this list).\n\nMembers reference ``AppMode.*.value`` so the subset relationship is\ntype-checked: dropping a member from ``AppMode`` breaks this at import.\nThis is the single source for the listable set \u2014 params, filters, and the\ngenerated CLI whitelist all derive from it.",
+            "description": "Only list apps of this type",
             "in": "query",
             "name": "mode",
             "required": false,
             "schema": {
-              "description": "App types the ``app`` usage face (``get app``) lists and filters.\n\nA curated subset of :class:`AppMode`: the real, user-facing app categories.\nExcludes runtime-only mode tags that are not standalone apps\n(``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the\nroster-owned ``agent`` type (surfaced through the roster, not this list).\n\nMembers reference ``AppMode.*.value`` so the subset relationship is\ntype-checked: dropping a member from ``AppMode`` breaks this at import.\nThis is the single source for the listable set \u2014 params, filters, and the\ngenerated CLI whitelist all derive from it.",
+              "description": "Only list apps of this type",
               "enum": [
                 "advanced-chat",
                 "agent-chat",
@@ -14890,7 +14851,7 @@
     },
     "/apps/{app_id}": {
       "delete": {
-        "description": "Answers 404 when the app does not exist in the workspace and 403 when the\ncaller is not allowed to delete it.",
+        "description": "Answers 404 when the app does not exist in the workspace, 403 when the\ncaller is not allowed to delete it, and 409 while it is deployed to an\nenvironment (Enterprise).",
         "operationId": "delete_app_describe_api",
         "responses": {
           "200": {
@@ -18558,7 +18519,7 @@
     },
     "/mcp": {
       "post": {
-        "description": "Precondition: a POST to the openapi blueprint. Postcondition: 404, as for an unknown path, before\nanything else when ``OPENAPI_MCP_ENABLED`` is false. Otherwise 200 with a JSON-RPC reply\n(result, or error for an unsupported tool name); 400 with a JSON-RPC INVALID_REQUEST error, before the\nmessage is parsed, when the ``MCP-Protocol-Version`` header names a version this server does not support\n(``initialize`` is exempt; no header means 2025-03-26; the error's ``id`` is null when the message has none);\n202 with no body for a notification or an unparsable message that has no ``id``; 400 with a JSON-RPC error\nfor any other unparsable message; 413 with a JSON-RPC error when the body is above\n``MCP_MAX_BODY_BYTES`` and sent with a ``Content-Length`` (checked before the body is read and\nbefore any login check); a body above the cap sent without a ``Content-Length`` (chunked) is\ncut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is\nread, when an ``Origin`` header is present and is neither this server's own nor in\n``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). ``initialize`` and ``tools/list``\nanswer as any request on this surface does, with its error body and headers: 401 for a missing\nor invalid bearer, 429 with Retry-After above the per-token limit, 403 for a broken licence, 503\nwhen bearer login is off. ``ping``, notifications, ``dify_find`` and ``dify_skill`` have no login check.",
+        "description": "Precondition: a POST to the openapi blueprint. Postcondition: 404, as for an unknown path, before\nanything else when ``OPENAPI_MCP_ENABLED`` is false. Otherwise 200 with a JSON-RPC reply\n(result, or error for an unsupported tool name); 400 with a JSON-RPC INVALID_REQUEST error, before the\nmessage is parsed, when the ``MCP-Protocol-Version`` header names a version this server does not support\n(``initialize`` is exempt; no header means 2025-03-26; the error's ``id`` is null when the message has none);\n202 with no body for a notification or an unparsable message that has no ``id``; 400 with a JSON-RPC error\nfor any other unparsable message; 413 with a JSON-RPC error when the body is above\n``MCP_MAX_BODY_BYTES`` and sent with a ``Content-Length`` (checked before the body is read and\nbefore any login check); a body above the cap sent without a ``Content-Length`` (chunked) is\ncut at the cap and answers 400 with a JSON-RPC parse error; 403 with a JSON-RPC error, before the body is\nread, when an ``Origin`` header is present and is neither this server's own nor in\n``OPENAPI_CORS_ALLOW_ORIGINS`` (no ``Origin``: unchanged). A missing or invalid bearer, on\n``initialize``, ``tools/list`` or the op a ``tools/call`` runs, answers 401 with a challenge\nthat points to this server's sign-in. A sign-in that lacks the access the op of a ``tools/call`` needs\nanswers the op's 403 with its challenge, so the client can sign in again for that access; an op's other\n403 is a tool error. Otherwise ``initialize`` and ``tools/list`` answer as any\nrequest on this surface does, with its error body and headers: 429 with Retry-After above the\nper-token limit, 403 for a broken licence, 503 when bearer login is off. ``ping``, notifications,\n``dify_find`` and ``dify_skill`` have no login check.",
         "operationId": "post_open_api_mcp_api",
         "responses": {
           "200": {
@@ -18986,155 +18947,6 @@
           "openapi"
         ]
       }
-    },
-    "/permitted-external-apps": {
-      "get": {
-        "operationId": "get_permitted_external_apps_list_api",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 20,
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          {
-            "description": "App types the ``app`` usage face (``get app``) lists and filters.\n\nA curated subset of :class:`AppMode`: the real, user-facing app categories.\nExcludes runtime-only mode tags that are not standalone apps\n(``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the\nroster-owned ``agent`` type (surfaced through the roster, not this list).\n\nMembers reference ``AppMode.*.value`` so the subset relationship is\ntype-checked: dropping a member from ``AppMode`` breaks this at import.\nThis is the single source for the listable set \u2014 params, filters, and the\ngenerated CLI whitelist all derive from it.",
-            "in": "query",
-            "name": "mode",
-            "required": false,
-            "schema": {
-              "description": "App types the ``app`` usage face (``get app``) lists and filters.\n\nA curated subset of :class:`AppMode`: the real, user-facing app categories.\nExcludes runtime-only mode tags that are not standalone apps\n(``rag-pipeline`` is a knowledge ``Pipeline``; ``channel`` is unused) and the\nroster-owned ``agent`` type (surfaced through the roster, not this list).\n\nMembers reference ``AppMode.*.value`` so the subset relationship is\ntype-checked: dropping a member from ``AppMode`` breaks this at import.\nThis is the single source for the listable set \u2014 params, filters, and the\ngenerated CLI whitelist all derive from it.",
-              "enum": [
-                "advanced-chat",
-                "agent-chat",
-                "chat",
-                "completion",
-                "workflow"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "name",
-            "required": false,
-            "schema": {
-              "maxLength": 200,
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "page",
-            "required": false,
-            "schema": {
-              "default": 1,
-              "minimum": 1,
-              "type": "integer"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PermittedExternalAppsListResponse"
-                }
-              }
-            },
-            "description": "Permitted external apps list"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Validation error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "tags": [
-          "openapi"
-        ]
-      }
-    },
-    "/permitted-external-apps/{app_id}": {
-      "get": {
-        "operationId": "get_permitted_external_app_describe_api",
-        "parameters": [
-          {
-            "in": "query",
-            "name": "fields",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AppDescribeResponse"
-                }
-              }
-            },
-            "description": "Permitted external app description"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Validation error"
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            },
-            "description": "Error"
-          }
-        },
-        "tags": [
-          "openapi"
-        ]
-      },
-      "parameters": [
-        {
-          "in": "path",
-          "name": "app_id",
-          "required": true,
-          "schema": {
-            "type": "string"
-          }
-        }
-      ]
     },
     "/transfers": {
       "post": {
@@ -20770,7 +20582,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:cat": {
       "get": {
-        "description": "Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Reads a bounded text portion of one entry, equivalent to difyctl fs cat. Content follows stable source order. When next_page_token is present, reuse it with the same path and consistency_class. total is not returned because this response is a bounded content stream, not a collection. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "cat_knowledge_fs",
         "parameters": [
           {
@@ -20887,7 +20699,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -20958,7 +20770,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:diff": {
       "post": {
-        "description": "Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Performs a side-effect-free comparison, equivalent to difyctl fs diff. POST is used because this is a structured query and an optional semantic summary can consume model quota. Automatic retries are not safe when include_semantic_summary=true because each retry can consume quota again. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "diff_knowledge_fs",
         "parameters": [
           {
@@ -21031,7 +20843,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -21102,7 +20914,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:find": {
       "get": {
-        "description": "Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Searches entries beneath path by name, resource type, or an exact metadata key/value pair, equivalent to difyctl fs find. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "find_knowledge_fs",
         "parameters": [
           {
@@ -21269,7 +21081,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -21340,7 +21152,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:grep": {
       "get": {
-        "description": "Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Searches readable content beneath path, equivalent to difyctl fs grep. Matches follow canonical entry traversal order and source-offset order within each entry. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "grep_knowledge_fs",
         "parameters": [
           {
@@ -21481,7 +21293,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -21552,7 +21364,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:ls": {
       "get": {
-        "description": "Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Lists direct child entries under path, equivalent to difyctl fs ls. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "ls_knowledge_fs",
         "parameters": [
           {
@@ -21669,7 +21481,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -21740,7 +21552,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:stat": {
       "get": {
-        "description": "Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Returns stable metadata for one entry selected by canonical virtual path without reading content, equivalent to difyctl fs stat. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "stat_knowledge_fs",
         "parameters": [
           {
@@ -21832,7 +21644,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -21903,7 +21715,7 @@
     },
     "/workspaces/{workspace_id}/knowledge-fs/knowledge-spaces/{knowledge_space_id}/fs:tree": {
       "get": {
-        "description": "Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. These operations are read-only and do not emit mutation audit events.",
+        "description": "Returns a depth- and page-size-bounded tree rooted at path, equivalent to difyctl fs tree. Results use the canonical, stable Agent Knowledge Base traversal order. The opaque next_page_token captures that order; reuse it with unchanged filters and consistency_class. total is intentionally omitted because tenant-aware visibility scans are bounded and an exact count can require an unbounded scan. Requires an account bearer with WORKSPACE_READ: an OAuth bearer, or a personal access token whose scope includes the workspace. Authentication and workspace scope are checked before request validation, and Agent Knowledge Base membership is revalidated for every call. A hidden or missing Agent Knowledge Base or entry uses the same 404 response. A workspace or Agent Knowledge Base whose managers turned agent access off answers 403. These operations are read-only and do not emit mutation audit events.",
         "operationId": "tree_knowledge_fs",
         "parameters": [
           {
@@ -22032,7 +21844,7 @@
                 }
               }
             },
-            "description": "Caller lacks workspace or Agent Knowledge Base read access"
+            "description": "Caller lacks workspace or Agent Knowledge Base read access, or agent access is turned off"
           },
           "404": {
             "content": {
@@ -22345,7 +22157,7 @@
         }
       ],
       "put": {
-        "description": "The request's URL is validated against the server before anything is\nstored; the provider keeps its existing identity-forwarding mode.\nAnswers 404 when `provider_id` names no provider and 400 for an\ninvalid URL or conflicting name, identifier, or server URL.",
+        "description": "The request's URL is validated against the server before anything is\nstored; the provider keeps its existing identity-forwarding mode.\nA header sent back masked keeps its saved value, unless the URL\nchanges: then every header must be entered again.\nAnswers 404 when `provider_id` names no provider and 400 for an\ninvalid URL, a masked header sent with a new URL, or a conflicting\nname, identifier, or server URL.",
         "operationId": "put_mcp_provider_api",
         "requestBody": {
           "content": {

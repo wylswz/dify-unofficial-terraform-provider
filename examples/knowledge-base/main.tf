@@ -4,7 +4,7 @@ terraform {
   required_providers {
     dify = {
       source  = "wylswz/dify"
-      version = "0.0.1"
+      version = "0.1.0"
     }
   }
 }

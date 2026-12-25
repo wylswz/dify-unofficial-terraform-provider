@@ -6,7 +6,7 @@ HOSTNAME=registry.terraform.io
 NAMESPACE=wylswz
 NAME=dify
 BINARY=terraform-provider-${NAME}
-VERSION=0.0.1
+VERSION=0.1.0
 GOBIN_DIR ?= $(or $(shell go env GOBIN),$(shell go env GOPATH)/bin)
 
 default: fmt lint install generate
@@ -50,7 +50,7 @@ test:
 # and fail (never silently skip) without live DIFY_HOST / DIFY_TOKEN.
 # scripts/dify-acceptance.sh boots a pinned upstream Dify and sets these.
 testacc:
-	TF_ACC=1 go test -v -count=1 -timeout=20m -run '^(TestAccAppLifecycle|TestAccTools|TestAccAppCreatePartialFailure|TestAccDatasetLifecycle|TestAccEnvAndDiscovery)$$' ./internal/provider
+	TF_ACC=1 go test -v -count=1 -timeout=20m -run '^(TestAccAppLifecycle|TestAccTools|TestAccAppCreatePartialFailure|TestAccDatasetLifecycle|TestAccEnvAndDiscovery|TestAccTriggerSubscription)$$' ./internal/provider
 
 # Full parity run of examples/complete: additionally needs TF_ACC_COMPLETE=1
 # plus OPENAI_API_KEY / TAVILY_API_KEY (and optionally MCP_SERVER_URL).
